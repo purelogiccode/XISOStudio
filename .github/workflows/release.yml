@@ -285,7 +285,7 @@ jobs:
           done
           for arch in x64 arm64; do
             sevenzip="7zz_linux_x64"; [[ "$arch" == "arm64" ]] && sevenzip="7zz_linux_arm64"
-            actual="$(tar -tzf "artifacts/XISOStudio-${VERSION}-linux-${arch}.tar.gz" | sed "s|^XISOStudio-${VERSION}-linux-${arch}/||" | grep -v '/$' | sort | tr '\n' ' ' | sed 's/ $//')"
+            actual="$(tar -tzf "artifacts/XISOStudio-${VERSION}-linux-${arch}.tar.gz" | grep -v '/$' | sed "s|^XISOStudio-${VERSION}-linux-${arch}/||" | sort | tr '\n' ' ' | sed 's/ $//')"
             wanted="$(printf '%s\n' $linux_common $sevenzip | sort | tr '\n' ' ' | sed 's/ $//')"
             [[ "$actual" == "$wanted" ]] || { echo "::error::Unexpected contents in linux-${arch} tar.gz: $actual"; exit 1; }
           done
