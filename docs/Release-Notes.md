@@ -12,6 +12,7 @@
 
 | Version | Date | Summary |
 |:---|:---|:---|
+| [3.2.3](#323) | November 2026 | Reliability patch: locked temp folders, not-ready/disconnected drives, damaged CCI reads, missing engine assemblies, and folder-scan failures stay out of automatic bug reports; joins validate `.1.iso` input; Avalonia 12.2.0, SharpCompress 0.50.12, CHDSharp 1.7.3 (1,717 tests passing) |
 | [3.2.2](#322) | November 2026 | Platform update: the application and test suite target .NET 11 (`net11.0`) and C# 15, and CI/Release build on the .NET 11 SDK; no behavioural changes from 3.2.1 (1,687 tests passing) |
 | [3.2.1](#321) | November 2026 | Reliability patch: STFS packages convert to XISO/CSO/CCI/ZAR, FAT32 4 GB destinations are refused up front, truncated images and CCI I/O failures stay out of bug reports, and XISOSharp 2.1.0 is adopted (1,687 tests passing) |
 | [3.2.0](#320) | November 2026 | Format-complete release: CCI output, Decompress view, real conversion validation, image checksums, STFS/XBLA package support, repair/salvage, extract-all, split/join, GOD/SVOD explorer and decompression input, XBE/XDBF previews, and fixes for GOD deletion and split cloud copies (1,671 tests passing) |
@@ -27,6 +28,54 @@
 | [2.7.0](https://github.com/purelogiccode/XISOStudio/releases/tag/release_2.7.0) | June 2026 | Improved ISO compatibility, disk-space detection, cancellation and performance |
 | [2.6.1](https://github.com/purelogiccode/XISOStudio/releases/tag/release_2.6.1) | June 2026 | XGD1/XGD2/XGD3 partition offsets, dark-theme tooltip fix |
 | [2.6.0](https://github.com/purelogiccode/XISOStudio/releases/tag/release_2.6.0) | June 2026 | 7-Zip CLI fallback, multilingual network errors, disk-space handling |
+
+---
+
+## 3.2.3
+
+*November 2026*
+
+**Reliability patch for expected environmental and input conditions.** This release
+keeps locked temp folders, not-ready drives, damaged CCI files, missing engine
+assemblies, and disconnected-drive scans out of the automatic bug-report pipeline.
+It also validates split-image joins before calling the engine and refreshes the
+dependency set.
+
+### Highlights
+
+- **Locked temp folders** - a cleanup folder held open by antivirus, an indexer,
+  or a viewer is retried and logged at Information. It is left for the age-based
+  startup cleanup instead of being uploaded as a defect.
+- **Not-ready and disconnected drives** - `ERROR_NOT_READY` (`0x15`), unplugged
+  USB/optical drives, and vanished drives are recognized during archive analysis,
+  extraction, conversion, decompression, folder scans, and batch processing, with
+  reconnect/insert-media guidance.
+- **Damaged CCI data** - a CCISharp `CCI read failed at sector ...` error marks the
+  image as corrupt or unsupported and is logged at Information instead of being
+  reported as an application failure.
+- **Missing engine assemblies** - a missing or quarantined `XISOSharp`,
+  `ZArchiveSharp`, or `CHDSharp` component is treated as an installation problem.
+  The explorer's metadata, directory, hash, preview, and extraction paths show
+  reinstall guidance and stay below the bug-report threshold.
+- **Join validation** - only `<name>.1.iso` can start a join; continuation parts,
+  plain ISOs, and compressed containers such as `.zar`/`.cso`/`.cci` show an
+  actionable explanation instead of an engine exception.
+- **Folder scans** - a drive or folder that disappears during a scan is logged at
+  Information with connection guidance instead of Warning.
+
+### Dependencies
+
+- **Avalonia 12.2.0** - UI framework update.
+- **SharpCompress 0.50.12** - includes the latest security fix.
+- **CHDSharp 1.7.3** - tooling release with no public API or encoder-output changes.
+- **Serilog 4.4.1** and **Meziantou.Analyzer 3.0.343**.
+
+### Tests
+
+- **1,717 tests passing**, InspectCode clean, solution builds with 0 warnings.
+- **Coverage collection fixed** - the Linux CI leg now uploads JSON coverage. Avalonia 12.2's
+  XAML compiler emits generated type names containing control characters, which Coverlet's
+  Cobertura XML reporter rejects.
 
 ---
 

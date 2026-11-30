@@ -40,7 +40,10 @@ jobs:
 
       - name: Test (with coverage)
         if: matrix.os == 'ubuntu-latest'
-        run: dotnet test CSharp_XISOStudio.sln -c Release --no-build --collect:"XPlat Code Coverage" --results-directory ./coverage --logger "console;verbosity=minimal"
+        # Avalonia 12.2's XAML compiler emits generated type names containing
+        # control characters. Coverlet's Cobertura reporter rejects those while
+        # writing XML, so request JSON coverage instead (which escapes them).
+        run: dotnet test CSharp_XISOStudio.sln -c Release --no-build --collect:"XPlat Code Coverage" --results-directory ./coverage --logger "console;verbosity=minimal" -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=json
 
       - name: Upload coverage report
         if: matrix.os == 'ubuntu-latest'

@@ -398,6 +398,11 @@ public static class PathHelper
     /// <returns><c>true</c> when the exception carries the not-ready code; otherwise <c>false</c>.</returns>
     private static bool HasDeviceNotReadyErrorCode(Exception exception)
     {
+        // ERROR_NOT_READY is a Win32 code. On Unix, HResult's low word can carry an
+        // errno value (for example EISDIR = 0x15), so only trust the code on Windows;
+        // Unix conditions are matched by the message patterns instead.
+        if (!OperatingSystem.IsWindows()) return false;
+
         if (exception is not IOException ioException) return false;
 
         var hResult = ioException.HResult & 0xFFFF;

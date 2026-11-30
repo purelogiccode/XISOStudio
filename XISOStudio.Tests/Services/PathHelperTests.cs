@@ -279,10 +279,12 @@ public class PathHelperTests
     }
 
     [Fact]
-    public void IsDeviceNotReadyErrorWithWin32ErrorCodeReturnsTrue()
+    public void IsDeviceNotReadyErrorWithWin32ErrorCodeMatchesOnWindowsOnly()
     {
+        // ERROR_NOT_READY is a Win32 code. On Unix the low HResult word can be an errno
+        // value (EISDIR is also 0x15), so the code alone must not classify the error there.
         var ex = new IOException("drive failure", unchecked((int)0x80070015));
-        Assert.True(PathHelper.IsDeviceNotReadyError(ex));
+        Assert.Equal(OperatingSystem.IsWindows(), PathHelper.IsDeviceNotReadyError(ex));
     }
 
     [Theory]

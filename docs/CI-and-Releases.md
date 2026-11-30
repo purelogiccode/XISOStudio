@@ -32,7 +32,9 @@ GitHub Actions; no local machine is required to cut a release.
 
 1. **Build & test matrix** - `windows-latest`, `ubuntu-latest`, and `macos-latest` restore and build
    the solution in Release, then run the full xUnit suite. The Linux leg also collects
-   `XPlat Code Coverage` and uploads it as the `coverage` artifact.
+   `XPlat Code Coverage` as JSON and uploads it as the `coverage` artifact. JSON is used because
+   Avalonia 12.2's XAML compiler emits generated type names containing control characters, which
+   Coverlet's Cobertura XML reporter rejects.
 2. **InspectCode** - installs the pinned JetBrains command-line tools, runs
    `jb inspectcode --swea`, uploads the SARIF report, and **fails when the report contains any
    finding**. The solution is expected to stay at zero.
@@ -63,12 +65,12 @@ Every release publishes six archives. The name is part of the update contract:
 
 ```text
 release_MAJOR.MINOR.PATCH_<rid>.zip
-release_3.2.2_win-x64.zip
-release_3.2.2_win-arm64.zip
-release_3.2.2_linux-x64.zip
-release_3.2.2_linux-arm64.zip
-release_3.2.2_osx-x64.zip
-release_3.2.2_osx-arm64.zip
+release_3.2.3_win-x64.zip
+release_3.2.3_win-arm64.zip
+release_3.2.3_linux-x64.zip
+release_3.2.3_linux-arm64.zip
+release_3.2.3_osx-x64.zip
+release_3.2.3_osx-arm64.zip
 ```
 
 The application does not download a specific asset; `UpdateChecker` reads the latest release tag,
@@ -143,9 +145,9 @@ absent, the sync step is skipped with a notice.
 4. Tag and push:
 
    ```bash
-   git tag release_3.2.2
+   git tag release_3.2.3
    git push origin master
-   git push origin release_3.2.2
+   git push origin release_3.2.3
    ```
 
 5. The tag triggers the *Release* workflow, which tests, validates, builds the six bundles, and

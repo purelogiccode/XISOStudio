@@ -2,6 +2,37 @@
 
 <!-- Keep this file focused on the newest release. Full history lives in docs/Release-Notes.md. -->
 
+## Version 3.2.3
+
+**Release date:** November 2026
+
+Version 3.2.3 is a reliability patch for the 3.2 line. It removes the remaining
+automatic bug reports for expected environmental and input conditions, validates
+split-image joins before calling the engine, and refreshes the dependency set.
+
+### Highlights
+
+- **Locked temp folders stay quiet** - a folder held open by antivirus, an indexer,
+  or a viewer is retried and logged at Information. It is left for the age-based
+  cleanup instead of being uploaded as a defect.
+- **Not-ready and disconnected drives are environmental** - `ERROR_NOT_READY`,
+  unplugged USB/optical drives, and vanished drives are recognized during archive
+  analysis, extraction, conversion, decompression, folder scans, and batch
+  processing, with reconnect/insert-media guidance.
+- **Damaged CCI data is invalid input** - a CCISharp `CCI read failed at sector ...`
+  error marks the image as corrupt or unsupported instead of reporting an
+  application failure.
+- **Missing engine assemblies are installation problems** - a missing or
+  quarantined `XISOSharp`, `ZArchiveSharp`, or `CHDSharp` component now gives
+  reinstall guidance and stays out of the bug-report pipeline in the explorer's
+  metadata, directory, hash, preview, and extraction paths.
+- **Join validates the first part** - only `<name>.1.iso` can start a join;
+  continuation parts, plain ISOs, and compressed containers such as `.zar`/`.cso`/
+  `.cci` show an explanation instead of an engine exception.
+- **Dependencies** - Avalonia 12.2.0, SharpCompress 0.50.12 (security fix),
+  CHDSharp 1.7.3, Serilog 4.4.1, and Meziantou.Analyzer 3.0.343.
+- **Tests** - 1,717 passing; InspectCode clean; solution builds with 0 warnings.
+
 ## Version 3.2.2
 
 **Release date:** November 2026

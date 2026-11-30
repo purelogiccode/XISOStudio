@@ -24,7 +24,7 @@
 [![Powered by ZArchiveSharp](https://img.shields.io/badge/Powered%20by-ZArchiveSharp-8A2BE2.svg)](https://github.com/purelogiccode/ZArchiveSharp)
 [![Powered by SharpCompress](https://img.shields.io/badge/Powered%20by-SharpCompress-8A2BE2.svg)](https://github.com/adamhathcock/sharpcompress)
 [![Formats](https://img.shields.io/badge/formats-ISO%20%7C%20XISO%20%7C%20ZAR%20%7C%20CSO%20%7C%20CCI%20%7C%20CHD%20%7C%20GOD-orange.svg)](#supported-formats)
-[![Tests](https://img.shields.io/badge/tests-1687%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-1717%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
 [![Code analyzers](https://img.shields.io/badge/analyzers-Meziantou%20%7C%20Roslynator-blueviolet)](docs/Architecture.md)
 [![Made with C#](https://img.shields.io/badge/Made%20with-C%23-239120.svg?logo=csharp&logoColor=white)](https://dotnet.microsoft.com/languages/csharp)
 [![Nullable](https://img.shields.io/badge/nullable-enabled-blue.svg)](https://learn.microsoft.com/dotnet/csharp/nullable-references)
@@ -66,6 +66,16 @@ Whether you're managing a large collection of Xbox game backups or verifying the
 ---
 
 ## What's New
+
+### v3.2.3 - quieter bug reports and safer environment handling
+
+- **Locked temp files stay quiet** - a temp folder that cannot be deleted because antivirus, an indexer, or a viewer still holds an extracted ISO is retried and logged at Information; it is no longer uploaded as a bug report and is left for the age-based cleanup.
+- **Disconnected and not-ready drives are environmental** - `ERROR_NOT_READY`, unplugged USB/optical drives, and vanished drives are recognized across archive analysis, extraction, conversion, decompression, folder scans, and batch processing, with a clear reconnect/insert-media message.
+- **Damaged CCI data is input, not a defect** - `CCI read failed at sector ...` now marks the image as corrupt/unsupported and logs at Information instead of reporting an application failure.
+- **Missing engine assemblies are installation problems** - a missing or quarantined `XISOSharp`/`ZArchiveSharp`/`CHDSharp` component now shows reinstall guidance and stays out of the bug-report pipeline, including metadata, directory, hash, preview, and extraction paths.
+- **Join accepts only `.1.iso`** - selecting a continuation part, plain ISO, or compressed container such as `.zar` shows an explanation instead of failing inside the joiner.
+- **Dependencies** - Avalonia 12.2.0, SharpCompress 0.50.12 (includes the latest security fix), CHDSharp 1.7.3, Serilog 4.4.1 and Meziantou.Analyzer 3.0.343.
+- **Tests** - 1,717 tests pass, the solution builds with 0 warnings and InspectCode reports 0 findings.
 
 ### v3.2.2 - .NET 11 and C# 15
 
