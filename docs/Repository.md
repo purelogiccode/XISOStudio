@@ -63,6 +63,7 @@ This page describes the repository itself: where things live, how releases are m
 │   ├── 7za*.exe, 7zz_linux_*, 7zz_osx    Bundled 7-Zip CLI fallback (one binary per platform/architecture)
 │   └── XISOStudio.csproj
 ├── XISOStudio.Tests/           xUnit + Moq test project
+├── packaging/                  Windows MSI, Linux AppImage/tar.gz and macOS DMG scripts
 ├── CSharp_XISOStudio.sln       Solution file
 ├── global.json                            Pins the .NET SDK version
 ├── ReadMe.md                              Repository front page
@@ -74,8 +75,8 @@ This page describes the repository itself: where things live, how releases are m
 ## Branching and Releases
 
 - The primary branch is **`master`**.
-- **Releases** are tagged on GitHub and published on the [Releases](https://github.com/purelogiccode/XISOStudio/releases) page with ready-to-run archives for Windows, Linux, and macOS (x64 and ARM64).
-- **Versioning:** `MAJOR.MINOR.PATCH` (currently 3.2.3, November 2026). Releases are tagged `release_MAJOR.MINOR.PATCH` (for example `release_3.2.3`), and release archives follow the `release_MAJOR.MINOR.PATCH_<rid>.zip` naming used by previous releases. The application's update checker extracts the numeric version from the latest release tag, so keep the `MAJOR.MINOR.PATCH` part intact.
+- **Releases** are tagged on GitHub and published on the [Releases](https://github.com/purelogiccode/XISOStudio/releases) page with Windows ZIP/MSI, Linux tar.gz/AppImage and macOS Apple Silicon DMG packages.
+- **Versioning:** `MAJOR.MINOR.PATCH` (currently 3.3.0, November 2026). Releases are tagged `release_MAJOR.MINOR.PATCH` (for example `release_3.3.0`), and release assets use the `XISOStudio-<MAJOR.MINOR.PATCH>-<rid>.<ext>` naming (ZIP/MSI, tar.gz/AppImage, or DMG). The application's update checker extracts the numeric version from the latest release tag, so keep the `MAJOR.MINOR.PATCH` part intact.
 
 ## Contributing
 
@@ -134,8 +135,8 @@ When adding features, please update the relevant documentation pages in the same
 
 | Workflow | Trigger | Purpose |
 |:---|:---|:---|
-| **CI** (`.github/workflows/ci.yml`) | Push / PR to `master` | Restores, builds in Release, and runs the xUnit suite on **Windows, Linux, and macOS** (the Linux leg also collects code coverage as a workflow artifact), validates documentation links and the Jekyll build, uploads portable publish artifacts for all six RIDs (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`), and **fails on any ReSharper InspectCode finding** while uploading the SARIF report |
-| **Release** (`.github/workflows/release.yml`) | Push of a `release_MAJOR.MINOR.PATCH` tag (or manual dispatch with an existing tag) | Runs the test suite on all three platforms, verifies the tag matches the `<Version>` in `XISOStudio.csproj`, builds the six platform bundles (`release_<version>_<rid>.zip`, with the bundled 7-Zip and the Unix execute bit preserved), validates every archive's name, contents, and permissions, writes the release notes from the matching section of the [Release Notes](Release-Notes.md) page, and creates or updates the GitHub release with the bundles and `SHA256SUMS.txt` |
+| **CI** (`.github/workflows/ci.yml`) | Push / PR to `master` | Restores, builds in Release, and runs the xUnit suite on **Windows, Linux, and macOS** (the Linux leg also collects code coverage as a workflow artifact), validates documentation links and the Jekyll build, builds and uploads the Windows ZIP/MSI, Linux tar.gz/AppImage and macOS DMG packages for `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64` and `osx-arm64`, and **fails on any ReSharper InspectCode finding** while uploading the SARIF report |
+| **Release** (`.github/workflows/release.yml`) | Push of a `release_MAJOR.MINOR.PATCH` tag (or manual dispatch with an existing tag) | Runs the test suite on all five native targets, verifies the tag matches the `<Version>` in `XISOStudio.csproj`, builds the Windows ZIP/MSI, Linux tar.gz/AppImage and macOS DMG packages, validates every package name and archive contents, writes the release notes from the matching section of the [Release Notes](Release-Notes.md) page, and creates or updates the GitHub release with the packages and `SHA256SUMS.txt` |
 | **Update Wiki** (`.github/workflows/wiki.yml`) | Push to `docs/**` (or manual) | Copies the documentation into the GitHub wiki, rewrites internal links, verifies the published wiki page, and verifies the Pages build for the same commit. Requires a `WIKI_TOKEN` repository secret (PAT with `repo` scope); skips the sync with a notice when the secret is absent |
 | **Deploy Pages** (`.github/workflows/pages.yml`) | Push to `docs/**` (or manual) | Builds the Jekyll site from `docs/` and deploys it to <https://purelogiccode.github.io/XISOStudio/> through the `github-pages` environment |
 

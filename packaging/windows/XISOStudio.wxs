@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+    <Package Name="XISO Studio"
+             Manufacturer="PureLogicCode"
+             Version="$(var.Version)"
+             Language="1033"
+             UpgradeCode="BE6820AF-C593-4A13-A577-32207CD955EC"
+             Scope="perMachine"
+             InstallerVersion="500">
+
+        <MajorUpgrade DowngradeErrorMessage="A newer version of XISO Studio is already installed." />
+        <MediaTemplate EmbedCab="yes" />
+
+        <Icon Id="AppIcon" SourceFile="$(var.IconPath)" />
+        <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+        <Property Id="ARPNOMODIFY" Value="1" />
+        <Property Id="ARPHELPLINK" Value="https://github.com/purelogiccode/XISOStudio" />
+        <Property Id="ARPNOREPAIR" Value="1" />
+
+        <StandardDirectory Id="ProgramFiles64Folder">
+            <Directory Id="INSTALLFOLDER" Name="XISO Studio" />
+        </StandardDirectory>
+
+        <StandardDirectory Id="ProgramMenuFolder">
+            <Directory Id="ApplicationProgramsFolder" Name="XISO Studio" />
+        </StandardDirectory>
+
+        <Feature Id="MainFeature" Title="XISO Studio" Level="1">
+            <ComponentGroupRef Id="ApplicationFiles" />
+        </Feature>
+    </Package>
+
+    <Fragment>
+        <ComponentGroup Id="ApplicationFiles" Directory="INSTALLFOLDER">
+            <Component Id="MainExecutable" Guid="EDE167B7-F27E-49A3-8D0E-6F36CF301FE5">
+                <File Id="XISOStudioExe"
+                      Source="$(var.SourceDir)\XISOStudio.exe"
+                      KeyPath="yes">
+                    <Shortcut Id="StartMenuShortcut"
+                              Directory="ApplicationProgramsFolder"
+                              Name="XISO Studio"
+                              WorkingDirectory="INSTALLFOLDER"
+                              Advertise="no"
+                              Icon="AppIcon" />
+                    <Shortcut Id="DesktopShortcut"
+                              Directory="DesktopFolder"
+                              Name="XISO Studio"
+                              WorkingDirectory="INSTALLFOLDER"
+                              Advertise="no"
+                              Icon="AppIcon" />
+                </File>
+            </Component>
+
+            <Component Id="SevenZip" Guid="8EE5DD16-8120-4689-8736-DA0F3AE86876">
+                <File Id="SevenZipExe"
+                      Source="$(var.SourceDir)\$(var.SevenZipFile)"
+                      KeyPath="yes" />
+            </Component>
+
+            <Component Id="ReadMe" Guid="5607FC0A-EF0A-49B4-BF95-23BE8850C503">
+                <File Id="ReadMeFile" Source="$(var.SourceDir)\ReadMe.md" KeyPath="yes" />
+            </Component>
+
+            <Component Id="WhatsNew" Guid="376D66A7-8774-4583-A809-C06BD97D3423">
+                <File Id="WhatsNewFile" Source="$(var.SourceDir)\WhatsNew.md" KeyPath="yes" />
+            </Component>
+
+            <Component Id="License" Guid="9FDF4253-1E9C-4E0F-9E61-ED49D54ECB70">
+                <File Id="LicenseFile" Source="$(var.SourceDir)\LICENSE.txt" KeyPath="yes" />
+            </Component>
+
+            <Component Id="SevenZipLicense" Guid="87AA6B2D-EBFA-44DB-98FE-601AD7F3E580">
+                <File Id="SevenZipLicenseFile" Source="$(var.SourceDir)\7-Zip-License.txt" KeyPath="yes" />
+            </Component>
+        </ComponentGroup>
+    </Fragment>
+</Wix>

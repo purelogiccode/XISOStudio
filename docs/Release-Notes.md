@@ -12,6 +12,7 @@
 
 | Version | Date | Summary |
 |:---|:---|:---|
+| [3.3.0](#330) | November 2026 | Distribution release: Windows x64/ARM64 ZIP + MSI, Linux x64/ARM64 AppImage + tar.gz, macOS Apple Silicon DMG; macOS Intel retired (1,717 tests passing) |
 | [3.2.3](#323) | November 2026 | Reliability patch: locked temp folders, not-ready/disconnected drives, damaged CCI reads, missing engine assemblies, and folder-scan failures stay out of automatic bug reports; joins validate `.1.iso` input; Avalonia 12.2.0, SharpCompress 0.50.12, CHDSharp 1.7.3 (1,717 tests passing) |
 | [3.2.2](#322) | November 2026 | Platform update: the application and test suite target .NET 11 (`net11.0`) and C# 15, and CI/Release build on the .NET 11 SDK; no behavioural changes from 3.2.1 (1,687 tests passing) |
 | [3.2.1](#321) | November 2026 | Reliability patch: STFS packages convert to XISO/CSO/CCI/ZAR, FAT32 4 GB destinations are refused up front, truncated images and CCI I/O failures stay out of bug reports, and XISOSharp 2.1.0 is adopted (1,687 tests passing) |
@@ -28,6 +29,46 @@
 | [2.7.0](https://github.com/purelogiccode/XISOStudio/releases/tag/release_2.7.0) | June 2026 | Improved ISO compatibility, disk-space detection, cancellation and performance |
 | [2.6.1](https://github.com/purelogiccode/XISOStudio/releases/tag/release_2.6.1) | June 2026 | XGD1/XGD2/XGD3 partition offsets, dark-theme tooltip fix |
 | [2.6.0](https://github.com/purelogiccode/XISOStudio/releases/tag/release_2.6.0) | June 2026 | 7-Zip CLI fallback, multilingual network errors, disk-space handling |
+
+---
+
+## 3.3.0
+
+*November 2026*
+
+**Distribution release.** Windows and Linux now ship native installers alongside
+their portable archives, macOS ships a drag-to-Applications DMG, and the
+macOS Intel build is retired.
+
+### Packages
+
+- **Windows x64** - `XISOStudio-3.3.0-win-x64.zip` and `XISOStudio-3.3.0-win-x64.msi`
+- **Windows ARM64** - `XISOStudio-3.3.0-win-arm64.zip` and `XISOStudio-3.3.0-win-arm64.msi`
+- **Linux x64** - `XISOStudio-3.3.0-linux-x64.tar.gz` and `XISOStudio-3.3.0-linux-x64.AppImage`
+- **Linux ARM64** - `XISOStudio-3.3.0-linux-arm64.tar.gz` and `XISOStudio-3.3.0-linux-arm64.AppImage`
+- **macOS Apple Silicon** - `XISOStudio-3.3.0-macos-arm64.dmg`
+
+The MSI installs into `Program Files`, adds Start Menu and desktop shortcuts, and
+registers a standard uninstaller. The AppImage includes a desktop entry, icon and
+bundled 7-Zip helper. The DMG contains a `XISO Studio.app` bundle with the bundled
+7-Zip helper and documentation.
+
+### Platform changes
+
+- **macOS Intel retired** - `osx-x64` is no longer built. Apple Silicon (`arm64`)
+  remains supported through the DMG.
+- **Leaner CI matrix** - tests run natively on Windows x64/ARM64, Linux x64/ARM64
+  and macOS Apple Silicon.
+- **Application name** - the macOS menu bar now uses **XISO Studio** instead of the
+  Avalonia default.
+
+### Notes
+
+- All packages are framework-dependent and require the
+  [.NET 11.0 Runtime](https://dotnet.microsoft.com/download/dotnet/11.0).
+- The macOS app is ad-hoc signed but not notarized; Gatekeeper may ask for
+  confirmation on first launch.
+- **1,717 tests passing**, InspectCode clean, solution builds with 0 warnings.
 
 ---
 

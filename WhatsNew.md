@@ -2,6 +2,31 @@
 
 <!-- Keep this file focused on the newest release. Full history lives in docs/Release-Notes.md. -->
 
+## Version 3.3.0
+
+**Release date:** November 2026
+
+Version 3.3.0 modernizes the distribution: Windows gains native MSI installers,
+Linux gains AppImages, macOS moves to a drag-to-Applications DMG, and the
+macOS Intel build is retired.
+
+### Highlights
+
+- **Windows x64 and ARM64** - each architecture ships a portable ZIP and a native
+  MSI installer. The MSI installs into `Program Files`, creates Start Menu and
+  desktop shortcuts, and registers a standard uninstaller.
+- **Linux x64 and ARM64** - each architecture ships a portable `.tar.gz` and an
+  AppImage with a desktop entry and icon. The AppImage can be run directly after
+  `chmod +x`.
+- **macOS Apple Silicon** - the DMG contains a proper `XISO Studio.app` bundle;
+  open the DMG and drag the app into Applications. The app is ad-hoc signed but
+  not notarized, so Gatekeeper may ask for confirmation on first launch.
+- **Platform matrix** - Windows x64/ARM64, Linux x64/ARM64 and macOS Apple
+  Silicon only. The macOS Intel (`osx-x64`) build has been retired.
+- **Runtime** - every package remains framework-dependent and requires the
+  [.NET 11.0 Runtime](https://dotnet.microsoft.com/download/dotnet/11.0).
+- **Tests** - 1,717 passing; InspectCode clean; solution builds with 0 warnings.
+
 ## Version 3.2.3
 
 **Release date:** November 2026

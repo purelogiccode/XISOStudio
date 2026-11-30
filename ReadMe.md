@@ -3,7 +3,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)](https://github.com/purelogiccode/XISOStudio/releases)
 [![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6.svg?logo=windows&logoColor=white)](https://www.microsoft.com/windows)
 [![Linux](https://img.shields.io/badge/Linux-x64%20%7C%20ARM64-FCC624.svg?logo=linux&logoColor=black)](https://github.com/purelogiccode/XISOStudio/releases)
-[![macOS](https://img.shields.io/badge/macOS-Intel%20%7C%20Apple%20Silicon-000000.svg?logo=apple&logoColor=white)](https://github.com/purelogiccode/XISOStudio/releases)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-000000.svg?logo=apple&logoColor=white)](https://github.com/purelogiccode/XISOStudio/releases)
 [![.NET 11.0](https://img.shields.io/badge/.NET-11.0-blue.svg)](https://dotnet.microsoft.com/download/dotnet/11.0)
 [![Avalonia](https://img.shields.io/badge/UI-Avalonia-8A2BE2.svg)](https://avaloniaui.net/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE.txt)
@@ -66,6 +66,15 @@ Whether you're managing a large collection of Xbox game backups or verifying the
 ---
 
 ## What's New
+
+### v3.3.0 - native installers, AppImages and a leaner platform matrix
+
+- **Windows installers** - in addition to the portable ZIPs, `win-x64` and `win-arm64` now ship native MSI installers with Start Menu/desktop shortcuts and a standard uninstaller.
+- **Linux AppImages** - `linux-x64` and `linux-arm64` now ship both a portable `.tar.gz` and an AppImage with a desktop entry and bundled icon.
+- **macOS DMG** - Apple Silicon users get a proper `XISO Studio.app` inside a DMG that can be dragged into Applications. The app is ad-hoc signed (not notarized).
+- **Leaner platform matrix** - Windows x64/ARM64, Linux x64/ARM64 and macOS Apple Silicon only. The macOS Intel build has been retired.
+- **Application name** - the macOS menu bar now shows **XISO Studio** instead of the Avalonia default.
+- **Tests** - 1,717 tests pass, the solution builds with 0 warnings and InspectCode reports 0 findings.
 
 ### v3.2.3 - quieter bug reports and safer environment handling
 
@@ -231,21 +240,25 @@ Read the full [What's New](WhatsNew.md) or browse the [Release Notes](docs/Relea
 ## Installation
 
 ### Prerequisites
-- **Operating System**: Windows 10 (version 1809) or later / Windows 11, a modern x64/ARM64 Linux distribution, or macOS 12+ (Intel or Apple Silicon)
+- **Operating System**: Windows 10 (version 1809) or later / Windows 11, a modern x64/ARM64 Linux distribution, or macOS 12+ (Apple Silicon)
 - **Runtime**: [.NET 11.0 Runtime](https://dotnet.microsoft.com/download/dotnet/11.0)
 - **Architecture Support**:
     - **Windows**: x64 and ARM64.
     - **Linux**: x64 and ARM64.
-    - **macOS**: Intel (x64) and Apple Silicon (ARM64).
+    - **macOS**: Apple Silicon (ARM64) only. Intel Macs are no longer built.
 
 ### Steps
-1. Download the release archive for your platform from the [Releases](https://github.com/purelogiccode/XISOStudio/releases) page
-2. Extract the archive to your desired location
-3. Run the executable:
-    - **Windows**: `XISOStudio.exe`
-    - **Linux/macOS**: `./XISOStudio` (run `chmod +x XISOStudio` first if needed)
+1. Download the package for your platform from the [Releases](https://github.com/purelogiccode/XISOStudio/releases) page:
+    - **Windows**: `XISOStudio-<version>-win-x64.zip` or `.msi`, and `XISOStudio-<version>-win-arm64.zip` or `.msi`. The MSI installs to `Program Files`, adds Start Menu and desktop shortcuts, and registers an uninstaller.
+    - **Linux**: `XISOStudio-<version>-linux-x64.AppImage` / `.tar.gz`, and the matching `linux-arm64` files. Mark the AppImage executable and run it; the `.tar.gz` contains a portable folder.
+    - **macOS**: `XISOStudio-<version>-macos-arm64.dmg` (Apple Silicon). Open the DMG and drag **XISO Studio** to Applications.
+2. Windows portable: extract the ZIP to any folder. Linux portable: extract the `.tar.gz`.
+3. Run the application:
+    - **Windows**: `XISOStudio.exe` or the installed Start Menu shortcut.
+    - **Linux**: `./XISOStudio` inside the extracted folder, or `./XISOStudio-<version>-linux-<arch>.AppImage` (run `chmod +x` first).
+    - **macOS**: launch **XISO Studio** from Applications.
 
-No installation required – the application is fully portable.
+The ZIP and tar.gz packages are portable. The Windows MSI, Linux AppImage and macOS DMG add a normal desktop installation experience; all packages are framework-dependent and require the .NET 11.0 Runtime.
 
 ---
 
@@ -341,7 +354,7 @@ For a deep dive into the XDVDFS format, binary file structures, and the conversi
 
 | Component    | Minimum Requirement                                                   |
 |:-------------|:----------------------------------------------------------------------|
-| OS           | Windows 10 (1809)+ / Windows 11, modern Linux (x64/ARM64), macOS 12+  |
+| OS           | Windows 10 (1809)+ / Windows 11, modern Linux (x64/ARM64), macOS 12+ (Apple Silicon) |
 | .NET Runtime | .NET 11.0 Runtime                                                     |
 | Processor    | x64 or ARM64 architecture                                             |
 | RAM          | 4 GB recommended                                                      |

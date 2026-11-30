@@ -57,29 +57,38 @@ removing a page, update all navigation locations: `docs/_Sidebar.md`, `docs/_lay
 the page's top navigation table, and `docs/index.md`. Update the relevant documentation in the same
 change as the code.
 
-## Release bundles (do not delete)
+## Release packages (do not delete)
 
 - **NEVER delete, move, rename, or overwrite any file inside
   `D:\repo\CSharp_XISOStudio\XISOStudio\bin\Release\`** (or `XISOStudio/bin/Release/` in any
   checkout, including all of its subfolders). That folder is the permanent archive of every
-  released bundle; bundles from previous versions are kept there on purpose. A previous session
+  released package; packages from previous versions are kept there on purpose. A previous session
   deleted them and they had to be recovered from GitHub.
-- Always add new bundles alongside the existing ones. Never clean the folder, never `rm`/`Remove-Item`
+- Always add new packages alongside the existing ones. Never clean the folder, never `rm`/`Remove-Item`
   a glob there, and never publish directly into it.
 - Build to a staging folder outside the repository (for example
-  `%TEMP%\opencode\xiso-publish\<rid>`) and only copy the final `release_*.zip` file into
+  `%TEMP%\opencode\xiso-publish\<rid>`) and only copy the final release assets into
   `XISOStudio/bin/Release/`.
-- Bundle naming pattern: `release_<MAJOR.MINOR.PATCH>_<rid>.zip` for the six RIDs:
-  `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`.
-- Each zip contains, at the root (no wrapping folder): the single-file executable (`XISOStudio.exe`
-  on Windows, `XISOStudio` elsewhere), the bundled 7-Zip fallback for that platform
-  (`7za.exe`/`7za_arm64.exe` on Windows, `7zz_linux_x64`/`7zz_linux_arm64` on Linux, `7zz_osx` on
-  macOS), `7-Zip-License.txt`, `ReadMe.md`, `WhatsNew.md`, and `LICENSE.txt`.
-- The Linux/macOS executables must keep the Unix execute bit inside the zip (`ExternalAttributes`
-  `0x81ED << 16`); `Compress-Archive` does not set it, so the bundling step patches the zip after
-  creation. Never extract a bundle over the existing zip; only add new files.
-- The bundles are framework-dependent (`--self-contained false`, do not embed the .NET runtime) and
-  single-file (`-p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true`).
+- Package naming pattern for the five supported RIDs:
+  - Windows: `XISOStudio-<MAJOR.MINOR.PATCH>-<rid>.zip` and `.msi` for `win-x64` and `win-arm64`.
+  - Linux: `XISOStudio-<MAJOR.MINOR.PATCH>-<rid>.tar.gz` and `.AppImage` for `linux-x64` and
+    `linux-arm64`.
+  - macOS: `XISOStudio-<MAJOR.MINOR.PATCH>-macos-arm64.dmg` for Apple Silicon only.
+- Windows ZIPs contain the executable, the matching `7za.exe`/`7za_arm64.exe`, `7-Zip-License.txt`,
+  `ReadMe.md`, `WhatsNew.md`, and `LICENSE.txt` at the root. MSIs install the same files into
+  `Program Files\XISO Studio` with Start Menu/desktop shortcuts and an uninstaller.
+- Linux tarballs contain one top-level folder with the executable, the matching `7zz_linux_*`, and the
+  docs/licenses. AppImages contain an AppDir with `AppRun`, a desktop entry, icon, executable,
+  matching `7zz_linux_*`, and docs.
+- macOS DMGs contain `XISO Studio.app` (`Contents/MacOS` with `XISOStudio` and `7zz_osx`,
+  `Contents/Resources` with the icon and docs) and an `Applications` shortcut. The app is ad-hoc signed,
+  not notarized.
+- The packages are framework-dependent (`--self-contained false`, do not embed the .NET runtime) and
+  single-file (`-p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true`). End users
+  need the .NET 11.0 Runtime.
+- The packaging scripts live in `packaging/windows`, `packaging/linux`, and `packaging/macos`; CI and
+  the Release workflow run the same scripts.
+- The macOS Intel (`osx-x64`) build is retired; do not reintroduce it without an explicit request.
 
 ## Releases
 

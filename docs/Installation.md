@@ -22,38 +22,76 @@
 
 | Platform | Architectures |
 |:---|:---|
-| **Windows** | x64 and ARM64 — fully supported |
-| **Linux** | x64 and ARM64 — fully supported |
-| **macOS** | Intel (x64) and Apple Silicon (ARM64) — fully supported |
+| **Windows** | x64 and ARM64 — fully supported, with ZIP and MSI packages |
+| **Linux** | x64 and ARM64 — fully supported, with AppImage and tar.gz packages |
+| **macOS** | Apple Silicon (ARM64) only — the Intel build is retired |
 
 ---
 
 ## Installing the Application
 
-The application is **fully portable** — there is no installer and no registry footprint.
+All packages are framework-dependent: install the
+[.NET 11.0 Runtime](https://dotnet.microsoft.com/download/dotnet/11.0) first.
 
-1. Download the release archive for your platform from the [Releases](https://github.com/purelogiccode/XISOStudio/releases) page. Bundles are named `release_<version>_<rid>.zip` (for example `release_3.2.0_win-x64.zip`) for `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, and `osx-arm64`.
-2. Extract the archive to any folder on a local drive (for example `C:\Tools\XISOStudio` or `~/Tools/XISOStudio`).
-3. Run the application — `XISOStudio.exe` on Windows, or `./XISOStudio` on Linux/macOS (run `chmod +x XISOStudio` once if needed).
+### Windows
 
-> **Tip:** Avoid placing the application inside `C:\Program Files`, `/usr`, or `/Applications`. Writing to protected locations requires elevation and can prevent the application from replacing originals, moving files, or writing its logs. See [Troubleshooting — Access Denied](Troubleshooting-and-FAQ.md#access-to-the-path-is-denied).
+1. Download `XISOStudio-<version>-win-x64.msi` or `XISOStudio-<version>-win-arm64.msi` from the
+   [Releases](https://github.com/purelogiccode/XISOStudio/releases) page.
+2. Run the MSI and follow the wizard. It installs into `Program Files\XISO Studio` and creates Start
+   Menu and desktop shortcuts.
+3. Alternatively, use the matching portable ZIP and extract it anywhere; run `XISOStudio.exe`.
+
+### Linux
+
+1. Download `XISOStudio-<version>-linux-x64.AppImage` or `...-linux-arm64.AppImage`.
+2. Make it executable and run it:
+
+   ```bash
+   chmod +x XISOStudio-<version>-linux-<arch>.AppImage
+   ./XISOStudio-<version>-linux-<arch>.AppImage
+   ```
+
+   The AppImage includes a desktop entry and icon. To integrate it with the desktop menu, use your
+   AppImage launcher or create a `.desktop` file.
+
+3. Alternatively, extract the `.tar.gz` and run `./XISOStudio` from the extracted folder.
+
+### macOS (Apple Silicon)
+
+1. Download `XISOStudio-<version>-macos-arm64.dmg`.
+2. Open the DMG and drag **XISO Studio** into Applications.
+3. Launch it from Applications. The app is ad-hoc signed but not notarized, so Gatekeeper may ask for
+   confirmation on first launch (right-click → **Open**, or allow it in **System Settings → Privacy &
+   Security**).
+
+> **Tip:** The portable Windows ZIP and Linux tar.gz can be placed anywhere writable. Avoid running
+> from protected locations if you want the application to replace originals, move files, or write its
+> logs next to the app. See [Troubleshooting — Access Denied](Troubleshooting-and-FAQ.md#access-to-the-path-is-denied).
 
 ---
 
 ## Deployed Files
 
-After extraction, the application folder contains:
+The portable packages contain:
 
 | File | Purpose |
 |:---|:---|
 | `XISOStudio` / `XISOStudio.exe` | The main application — a single framework-dependent executable with all conversion engines and the Avalonia/Skia rendering libraries bundled (the native libraries are extracted to a temporary folder on first run) |
-| `7za.exe` / `7za_arm64.exe` | Windows builds only: bundled 7-Zip CLI fallback used when SharpCompress cannot extract an archive (complex/unsupported `.7z` or `.zip` compression methods). A system 7-Zip installation is auto-detected as well |
-| `7zz_linux_x64` / `7zz_linux_arm64` | Linux builds only: bundled 7-Zip CLI fallback (static build, official 7-Zip release). A system `7z` on `PATH` is used as a further fallback |
-| `7zz_osx` | macOS builds only: bundled 7-Zip CLI fallback (official universal arm64/x86-64 build). A system `7z` from Homebrew on `PATH` is used as a further fallback |
+| `7za.exe` or `7za_arm64.exe` | Windows: the matching bundled 7-Zip CLI fallback. A system 7-Zip installation is auto-detected as well |
+| `7zz_linux_x64` / `7zz_linux_arm64` | Linux: the matching bundled 7-Zip CLI fallback. A system `7z` on `PATH` is used as a further fallback |
+| `7zz_osx` | macOS: the bundled 7-Zip CLI fallback (universal build) |
 | `7-Zip-License.txt` | License of the bundled 7-Zip binaries (LGPL + unRAR restriction) |
-| `ReadMe.md`, `WhatsNew.md`, `LICENSE.txt` | Documentation and license, included in every release archive |
+| `ReadMe.md`, `WhatsNew.md`, `LICENSE.txt` | Documentation and license |
 
-Do not delete or rename the bundled helper files — the corresponding features will fail if they are missing. On Linux/macOS the bundled 7-Zip helper must be executable (`chmod +x 7zz_*` if your unzip tool did not restore the permission). On macOS, Gatekeeper may quarantine the unsigned helper; if archive extraction reports that 7-Zip is missing or cannot run, clear the quarantine flag with `xattr -d com.apple.quarantine 7zz_osx`.
+The MSI installs the same files into `Program Files\XISO Studio`; the DMG keeps them inside
+`XISO Studio.app` (`Contents/MacOS` for the executable and 7-Zip helper, `Contents/Resources` for the
+documentation). The AppImage keeps the executable and 7-Zip helper in `usr/bin` and documentation in
+`usr/share/doc/xiso-studio`.
+
+Do not delete or rename the bundled helper files — the corresponding features will fail if they are
+missing. On Linux/macOS the bundled 7-Zip helper must be executable. On macOS, Gatekeeper may quarantine
+the unsigned helper; if archive extraction reports that 7-Zip is missing or cannot run, clear the
+quarantine flag with `xattr -dr com.apple.quarantine "/Applications/XISO Studio.app"`.
 
 ---
 
@@ -80,16 +118,25 @@ On first start the application:
 
 ## Upgrading
 
-1. Close any running instance of the application.
-2. Download the new release archive for your platform.
-3. Replace the contents of your existing application folder with the extracted files (or extract to a fresh folder).
-4. Your settings are not stored in the application folder, so replacing the folder is always safe.
+- **Windows MSI:** install the new MSI; the previous version is upgraded and removed automatically.
+- **Windows ZIP / Linux tar.gz:** close the app and replace the extracted folder.
+- **Linux AppImage:** replace the old `.AppImage` file.
+- **macOS:** open the DMG and drag the new **XISO Studio** into Applications, replacing the old copy.
+
+Your settings are not stored in the application folder, so replacing it is always safe.
 
 ---
 
 ## Uninstalling
 
-Simply delete the application folder. The application is portable and does not write to the registry or system folders.
+- **Windows MSI:** use **Settings → Apps → Installed apps** or **Add or remove programs**.
+- **Windows ZIP:** delete the extracted folder.
+- **Linux AppImage:** delete the `.AppImage` file and any desktop shortcut you created.
+- **Linux tar.gz:** delete the extracted folder.
+- **macOS:** move **XISO Studio** from Applications to the Trash.
+
+The portable packages do not write to the registry or system folders. The app stores logs and
+settings under the user profile.
 
 ---
 

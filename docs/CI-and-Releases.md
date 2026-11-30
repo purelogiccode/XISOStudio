@@ -23,85 +23,86 @@ GitHub Actions; no local machine is required to cut a release.
 
 | Workflow | File | Trigger | Purpose |
 |:---|:---|:---|:---|
-| **CI** | `.github/workflows/ci.yml` | Push / pull request to `master`, manual | Restore, build in Release, test on Windows/Linux/macOS, collect coverage, run InspectCode (gating), validate documentation, and publish six RID artifacts |
-| **Release** | `.github/workflows/release.yml` | Push of a `release_MAJOR.MINOR.PATCH` tag, manual dispatch | Re-run the three-platform tests, verify the tag matches the project version, build and validate the six bundles, and create or update the GitHub release |
+| **CI** | `.github/workflows/ci.yml` | Push / pull request to `master`, manual | Restore, build in Release, test natively on Windows x64/ARM64, Linux x64/ARM64 and macOS arm64, collect coverage, run InspectCode (gating), validate documentation, and build the Windows ZIP/MSI, Linux tar.gz/AppImage and macOS DMG packages |
+| **Release** | `.github/workflows/release.yml` | Push of a `release_MAJOR.MINOR.PATCH` tag, manual dispatch | Re-run the five-platform tests, verify the tag matches the project version, build and validate all installer/portable packages, and create or update the GitHub release |
 | **Update Wiki** | `.github/workflows/wiki.yml` | Push to `docs/**`, manual | Copy `docs/*.md` into the GitHub wiki, rewrite `.md` links, verify the published page, and verify the Pages build for the same commit |
 | **Deploy Pages** | `.github/workflows/pages.yml` | Push to `docs/**`, manual | Build the Jekyll site with GitHub Pages and deploy it through the Pages environment |
 
 ### CI stages
 
-1. **Build & test matrix** - `windows-latest`, `ubuntu-latest`, and `macos-latest` restore and build
-   the solution in Release, then run the full xUnit suite. The Linux leg also collects
-   `XPlat Code Coverage` as JSON and uploads it as the `coverage` artifact. JSON is used because
-   Avalonia 12.2's XAML compiler emits generated type names containing control characters, which
-   Coverlet's Cobertura XML reporter rejects.
+1. **Build & test matrix** - `windows-latest`, `windows-11-arm`, `ubuntu-latest`,
+   `ubuntu-24.04-arm`, and `macos-latest` restore and build the solution in Release, then run the
+   full xUnit suite natively on each platform. The Ubuntu x64 leg also collects `XPlat Code Coverage`
+   as JSON and uploads it as the `coverage` artifact. JSON is used because Avalonia 12.2's XAML
+   compiler emits generated type names containing control characters, which Coverlet's Cobertura XML
+   reporter rejects.
 2. **InspectCode** - installs the pinned JetBrains command-line tools, runs
    `jb inspectcode --swea`, uploads the SARIF report, and **fails when the report contains any
    finding**. The solution is expected to stay at zero.
 3. **Documentation** - verifies that every documentation page is reachable from the side menus and
    that internal `.md` links resolve, then builds the Jekyll site to catch Liquid or layout errors.
-4. **Publish** - cross-publishes all six runtime identifiers (`win-x64`, `win-arm64`, `linux-x64`,
-   `linux-arm64`, `osx-x64`, `osx-arm64`) as framework-dependent single-file artifacts.
+4. **Package** - three platform jobs build the final release artifacts:
+   - Windows x64/ARM64: portable ZIP and native MSI (WiX).
+   - Linux x64/ARM64: portable `.tar.gz` and AppImage.
+   - macOS Apple Silicon: `.app` bundle inside a DMG.
 
 ### Release stages
 
-1. **Test** - runs the suite on Windows, Linux, and macOS against the tagged commit.
+1. **Test** - runs the suite natively on Windows x64/ARM64, Linux x64/ARM64 and macOS Apple Silicon
+   against the tagged commit.
 2. **Version guard** - the tag must match `<Version>`, `<AssemblyVersion>`, and `<FileVersion>` in
    `XISOStudio/XISOStudio.csproj`. A mismatch fails the release before anything is published.
-3. **Build bundles** - publishes each RID with `--self-contained false -p:PublishSingleFile=true
-   -p:IncludeNativeLibrariesForSelfExtract=true`, stages the required files, restores Unix execute
-   bits, and writes `release_<version>_<rid>.zip`.
-4. **Validate bundles** - checks the six expected archive names, the complete file list in each
-   archive, and the execute bit on `XISOStudio` and the bundled 7-Zip helper.
+3. **Build packages** - publishes each RID with `--self-contained false -p:PublishSingleFile=true
+   -p:IncludeNativeLibrariesForSelfExtract=true`, then runs the platform packaging scripts:
+   `packaging/windows/package.ps1`, `packaging/linux/package.sh` and `packaging/macos/package.sh`.
+4. **Validate packages** - checks the nine expected asset names and the complete file list in the
+   Windows ZIPs and Linux tarballs before checksums are written.
 5. **Publish** - writes the release notes from the matching section of
-   [Release Notes](Release-Notes.md), creates or updates the GitHub release, and uploads all bundles
+   [Release Notes](Release-Notes.md), creates or updates the GitHub release, and uploads all packages
    plus `SHA256SUMS.txt`.
 
 ---
 
-## Release Bundles
+## Release Packages
 
-Every release publishes six archives. The name is part of the update contract:
+Every release publishes nine assets. The names are stable across releases:
 
 ```text
-release_MAJOR.MINOR.PATCH_<rid>.zip
-release_3.2.3_win-x64.zip
-release_3.2.3_win-arm64.zip
-release_3.2.3_linux-x64.zip
-release_3.2.3_linux-arm64.zip
-release_3.2.3_osx-x64.zip
-release_3.2.3_osx-arm64.zip
+XISOStudio-<version>-win-x64.zip
+XISOStudio-<version>-win-x64.msi
+XISOStudio-<version>-win-arm64.zip
+XISOStudio-<version>-win-arm64.msi
+XISOStudio-<version>-linux-x64.tar.gz
+XISOStudio-<version>-linux-x64.AppImage
+XISOStudio-<version>-linux-arm64.tar.gz
+XISOStudio-<version>-linux-arm64.AppImage
+XISOStudio-<version>-macos-arm64.dmg
 ```
 
 The application does not download a specific asset; `UpdateChecker` reads the latest release tag,
 extracts the numeric version, and offers the release page. Keeping the `MAJOR.MINOR.PATCH` part of the
 tag intact is therefore what makes the in-app update check work.
 
-### Bundle contents
+### Package contents
 
-Each archive contains these files at its root (no wrapping folder):
-
-| File | Notes |
+| Package | Contents |
 |:---|:---|
-| `XISOStudio.exe` / `XISOStudio` | Framework-dependent single-file executable; the .NET 11 runtime is **not** embedded |
-| `7za.exe` + `7za_arm64.exe` | Windows bundles only; 7-Zip CLI fallback for x64 and ARM64 |
-| `7zz_linux_x64` / `7zz_linux_arm64` | Matching Linux bundle only |
-| `7zz_osx` | Both macOS bundles (universal binary) |
-| `7-Zip-License.txt` | License for the bundled 7-Zip binaries |
-| `ReadMe.md` | Project overview, badges, and installation instructions |
-| `WhatsNew.md` | Highlights of the current release |
-| `LICENSE.txt` | GNU GPL v3.0 |
+| Windows ZIP | `XISOStudio.exe`, the matching `7za.exe`/`7za_arm64.exe`, `7-Zip-License.txt`, `ReadMe.md`, `WhatsNew.md`, `LICENSE.txt` at the archive root |
+| Windows MSI | Same files installed into `Program Files\XISO Studio`, Start Menu and desktop shortcuts, standard uninstaller |
+| Linux `.tar.gz` | One top-level `XISOStudio-<version>-linux-<arch>/` folder with `XISOStudio`, `7zz_linux_x64`/`7zz_linux_arm64`, licenses and docs |
+| Linux AppImage | `AppRun`, desktop entry, icon, `usr/bin/XISOStudio` and the matching 7-Zip helper, docs under `usr/share/doc/xiso-studio` |
+| macOS DMG | `XISO Studio.app` (with `Contents/MacOS/XISOStudio`, `7zz_osx`, `AppIcon.icns` and docs) plus an `Applications` shortcut |
 
-Linux and macOS executables keep the Unix execute bit inside the ZIP (`0755`, stored in the ZIP
-external attributes as `0x81ED << 16`), so extracting without `unzip` permission loss leaves the app
-runnable. `chmod +x XISOStudio 7zz_*` remains a safe fallback.
+All packages are framework-dependent: the .NET 11 runtime is **not** embedded. The AppImage may need
+`chmod +x` depending on the download method; the DMG app is ad-hoc signed but not notarized. Windows
+MSIs are native x64/ARM64 packages.
 
-### Local bundle archive
+### Local package archive
 
-Finished bundles are also kept in the repository working tree under `XISOStudio/bin/Release/`. That
-folder is an append-only archive: existing `release_*.zip` files are never deleted, moved, or
-overwritten. New bundles are built in a temporary staging folder and only the final ZIP is copied in.
-This is why the folder contains historical releases next to the current one.
+Finished packages are also kept in the repository working tree under `XISOStudio/bin/Release/`. That
+folder is an append-only archive: existing files are never deleted, moved, or overwritten. New
+packages are built in a temporary staging folder and only the final assets are copied in. This is why
+the folder contains historical releases next to the current one.
 
 ---
 
@@ -132,33 +133,40 @@ absent, the sync step is skipped with a notice.
 
 ## Cutting a Release
 
-1. Update `WhatsNew.md`, `ReadMe.md`, `docs/Release-Notes.md`, `docs/index.md`, and
-   `XISOStudio/XISOStudio.csproj` to the new version.
+1. Update `WhatsNew.md`, `ReadMe.md`, `docs/Release-Notes.md`, `docs/index.md`,
+   `docs/Repository.md`, and `XISOStudio/XISOStudio.csproj` (and the test project) to the new version.
 2. Run the full suite locally:
 
    ```bash
    dotnet build CSharp_XISOStudio.sln -c Release
    dotnet test CSharp_XISOStudio.sln -c Release --no-build
+   jb inspectcode --output=InspectCode.sarif --swea CSharp_XISOStudio.sln
    ```
 
-3. Commit the release preparation and push `master`.
-4. Tag and push:
+3. Optionally build and smoke-test the packages locally:
+   - Windows: `packaging/windows/package.ps1` (requires WiX 5).
+   - Linux: `packaging/linux/package.sh` (requires `curl`, `tar`; downloads appimagetool).
+   - macOS: `packaging/macos/package.sh` (requires Xcode command-line tools).
+4. Commit the release preparation and push `master`.
+5. Tag and push:
 
    ```bash
-   git tag release_3.2.3
+   git tag release_3.3.0
    git push origin master
-   git push origin release_3.2.3
+   git push origin release_3.3.0
    ```
 
-5. The tag triggers the *Release* workflow, which tests, validates, builds the six bundles, and
+6. The tag triggers the *Release* workflow, which tests, validates, builds all packages, and
    publishes the GitHub release. The docs push triggers the wiki sync and the Pages deployment.
-6. Optionally build the bundles locally into the append-only archive
-   (`XISOStudio/bin/Release/`) using the same `dotnet publish` settings as the workflow.
+7. Copy the released assets into the append-only local archive (`XISOStudio/bin/Release/`).
 
 ### Verifying a release
 
-- **Actions:** all jobs green, including the InspectCode, documentation, and bundle validation steps.
-- **Release assets:** six `release_<version>_<rid>.zip` files plus `SHA256SUMS.txt`.
+- **Actions:** all jobs green, including the InspectCode, documentation, and package validation steps.
+- **Release assets:** the nine `XISOStudio-<version>-*` packages plus `SHA256SUMS.txt`.
+- **Windows:** install the MSI on x64 and ARM64, verify shortcuts and uninstall.
+- **Linux:** run the AppImage and the extracted tarball on x64 and ARM64.
+- **macOS:** mount the DMG, copy the app to Applications, and launch it.
 - **Update check:** launching the previous version should offer the new release page.
 - **Wiki:** `Home.md` shows the new version.
 - **Pages:** <https://purelogiccode.github.io/XISOStudio/> shows the new version on the home page.
@@ -172,7 +180,9 @@ absent, the sync step is skipped with a notice.
 | Release fails with *"Tag release_X does not match the project version"* | The csproj version and the tag disagree | Update all three version fields in `XISOStudio.csproj`, commit, and re-tag |
 | Wiki step logs *"WIKI_TOKEN is not set"* | Missing repository secret | Add a PAT with `repo` scope as `WIKI_TOKEN` |
 | Pages deployment is skipped or fails | Pages source is not configured | Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions** |
-| Bundle validation fails on the execute bit | The archive was created on Windows without mode attributes | Build on Linux/macOS or set the ZIP external attributes (`0x81ED << 16`) before uploading |
+| Package validation fails | An expected asset is missing or a ZIP/tarball file list changed | Re-run the matching platform package job and compare the output with the expected list in `release.yml` |
+| MSI build fails | WiX is missing or the source file list changed | Install WiX 5.0.2 (`dotnet tool install --global wix --version 5.0.2`) and check `packaging/windows/package.ps1` |
+| AppImage build fails | appimagetool could not run or download | Check the `appimagetool` download and whether `--appimage-extract-and-run` is supported; the script falls back to extracting the tool |
 | InspectCode fails | A new finding was introduced | Fix the finding and re-run `jb inspectcode CSharp_XISOStudio.sln` |
 
 ---

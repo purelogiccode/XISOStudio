@@ -11,12 +11,37 @@ permissions:
   contents: read
 
 jobs:
+  version:
+    name: Determine version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Read project version
+        id: version
+        run: |
+          VERSION="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' XISOStudio/XISOStudio.csproj | head -n 1)"
+          if [[ -z "$VERSION" ]]; then
+            echo "::error::Could not read <Version> from XISOStudio/XISOStudio.csproj"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
   build-test:
     name: Build & Test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        include:
+          - os: windows-latest
+          - os: windows-11-arm
+          - os: ubuntu-latest
+            coverage: true
+          - os: ubuntu-24.04-arm
+          - os: macos-latest
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -35,18 +60,18 @@ jobs:
         run: dotnet build CSharp_XISOStudio.sln -c Release --no-restore
 
       - name: Test
-        if: matrix.os != 'ubuntu-latest'
+        if: matrix.coverage != true
         run: dotnet test CSharp_XISOStudio.sln -c Release --no-build --logger "console;verbosity=minimal"
 
       - name: Test (with coverage)
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.coverage == true
         # Avalonia 12.2's XAML compiler emits generated type names containing
         # control characters. Coverlet's Cobertura reporter rejects those while
         # writing XML, so request JSON coverage instead (which escapes them).
         run: dotnet test CSharp_XISOStudio.sln -c Release --no-build --collect:"XPlat Code Coverage" --results-directory ./coverage --logger "console;verbosity=minimal" -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=json
 
       - name: Upload coverage report
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.coverage == true
         uses: actions/upload-artifact@v7
         with:
           name: coverage
@@ -136,14 +161,19 @@ jobs:
           source: ./docs
           destination: ./_site
 
-  publish:
-    name: Publish ${{ matrix.rid }}
-    needs: [build-test, inspectcode, docs]
-    if: github.event_name != 'pull_request'
+  package-windows:
+    name: Package Windows (${{ matrix.rid }})
+    needs: [version, build-test, inspectcode, docs]
     strategy:
       fail-fast: false
       matrix:
-        rid: [win-x64, win-arm64, linux-x64, linux-arm64, osx-x64, osx-arm64]
+        include:
+          - rid: win-x64
+            arch: x64
+            sevenzip: 7za.exe
+          - rid: win-arm64
+            arch: arm64
+            sevenzip: 7za_arm64.exe
     runs-on: windows-latest
 
     steps:
@@ -156,11 +186,119 @@ jobs:
           dotnet-version: '11.0.x'
 
       - name: Publish ${{ matrix.rid }}
-        run: dotnet publish XISOStudio -c Release -r ${{ matrix.rid }} --self-contained false -p:PublishSingleFile=true -o artifacts/${{ matrix.rid }}
+        shell: pwsh
+        run: |
+          dotnet publish XISOStudio -c Release -r ${{ matrix.rid }} --self-contained false `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+            -o "publish/${{ matrix.rid }}"
+          Copy-Item ReadMe.md,WhatsNew.md,LICENSE.txt "publish/${{ matrix.rid }}" -Force
 
-      - name: Upload ${{ matrix.rid }} artifact
+      - name: Install WiX
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Build zip and MSI
+        shell: pwsh
+        run: |
+          & packaging/windows/package.ps1 `
+            -Version ${{ needs.version.outputs.version }} `
+            -Rid ${{ matrix.rid }} `
+            -Arch ${{ matrix.arch }} `
+            -PublishDir "publish/${{ matrix.rid }}" `
+            -OutputDir packages
+
+      - name: Upload ${{ matrix.rid }} packages
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.rid }}
-          path: artifacts/${{ matrix.rid }}
+          name: packages-${{ matrix.rid }}
+          path: packages/*
+          if-no-files-found: error
+
+  package-linux:
+    name: Package Linux (${{ matrix.rid }})
+    needs: [version, build-test, inspectcode, docs]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            os: ubuntu-24.04
+            arch: x86_64
+            sevenzip: 7zz_linux_x64
+          - rid: linux-arm64
+            os: ubuntu-24.04-arm
+            arch: aarch64
+            sevenzip: 7zz_linux_arm64
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Publish ${{ matrix.rid }}
+        run: |
+          dotnet publish XISOStudio -c Release -r ${{ matrix.rid }} --self-contained false \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+            -o "publish/${{ matrix.rid }}"
+          cp ReadMe.md WhatsNew.md LICENSE.txt "publish/${{ matrix.rid }}/"
+
+      - name: Build tar.gz and AppImage
+        run: |
+          chmod +x packaging/linux/package.sh
+          packaging/linux/package.sh \
+            --version ${{ needs.version.outputs.version }} \
+            --rid ${{ matrix.rid }} \
+            --arch ${{ matrix.arch }} \
+            --publish-dir "publish/${{ matrix.rid }}" \
+            --output-dir packages \
+            --seven-zip ${{ matrix.sevenzip }}
+
+      - name: Upload ${{ matrix.rid }} packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.rid }}
+          path: packages/*
+          if-no-files-found: error
+
+  package-macos:
+    name: Package macOS (arm64)
+    needs: [version, build-test, inspectcode, docs]
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Publish osx-arm64
+        run: |
+          dotnet publish XISOStudio -c Release -r osx-arm64 --self-contained false \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+            -o publish/osx-arm64
+          cp ReadMe.md WhatsNew.md LICENSE.txt publish/osx-arm64/
+
+      - name: Build DMG
+        run: |
+          chmod +x packaging/macos/package.sh
+          packaging/macos/package.sh \
+            --version ${{ needs.version.outputs.version }} \
+            --publish-dir publish/osx-arm64 \
+            --output-dir packages
+
+      - name: Upload macOS package
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-osx-arm64
+          path: packages/*
           if-no-files-found: error

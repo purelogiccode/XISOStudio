@@ -1,11 +1,11 @@
 name: Release
 
-# Builds the six platform bundles and publishes the GitHub release when a
-# release_MAJOR.MINOR.PATCH tag is pushed (or when dispatched with an existing
-# tag). Each zip contains, at the root: the framework-dependent single-file
-# executable, the bundled 7-Zip CLI fallback for that platform, 7-Zip-License.txt,
-# ReadMe.md, WhatsNew.md, and LICENSE.txt. Linux/macOS executables keep the Unix
-# execute bit inside the zip.
+# Builds the Windows zip/MSI, Linux tar.gz/AppImage and macOS DMG bundles and
+# publishes the GitHub release when a release_MAJOR.MINOR.PATCH tag is pushed
+# (or when dispatched with an existing tag).
+#
+# All bundles are framework-dependent and include the bundled 7-Zip CLI plus
+# ReadMe.md, WhatsNew.md, LICENSE.txt and 7-Zip-License.txt.
 #
 # The same bundles are archived locally under XISOStudio/bin/Release/ (see
 # AGENTS.md); never delete or overwrite files there.
@@ -17,20 +17,57 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to build and publish (for example release_3.0.2)
+        description: Existing release tag to build and publish (for example release_3.3.0)
         required: true
         type: string
 
 permissions:
   contents: write
 
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
+  version:
+    name: Determine version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Determine version and verify the project version
+        id: version
+        run: |
+          set -euo pipefail
+          if [[ "$TAG" != release_* ]]; then
+            echo "::error::Tag '$TAG' does not match release_MAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          VERSION="${TAG#release_}"
+          mapfile -t versions < <(grep -oE '<(Version|AssemblyVersion|FileVersion)>[^<]+' XISOStudio/XISOStudio.csproj \
+            | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -u)
+          if [[ ${#versions[@]} -ne 1 || "${versions[0]}" != "$VERSION" ]]; then
+            echo "::error::Tag release_$VERSION does not match the project version (${versions[*]:-none}) in XISOStudio/XISOStudio.csproj. Update the csproj first, or fix the tag."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Tag version matches the project version: $VERSION"
+
   test:
     name: Test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        include:
+          - os: windows-latest
+          - os: windows-11-arm
+          - os: ubuntu-latest
+          - os: ubuntu-24.04-arm
+          - os: macos-latest
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -47,12 +84,160 @@ jobs:
       - name: Test
         run: dotnet test CSharp_XISOStudio.sln -c Release --logger "console;verbosity=minimal"
 
+  package-windows:
+    name: Package Windows (${{ matrix.rid }})
+    needs: [version, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            arch: x64
+            sevenzip: 7za.exe
+          - rid: win-arm64
+            arch: arm64
+            sevenzip: 7za_arm64.exe
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Publish ${{ matrix.rid }}
+        shell: pwsh
+        run: |
+          dotnet publish XISOStudio -c Release -r ${{ matrix.rid }} --self-contained false `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+            -o "publish/${{ matrix.rid }}"
+          Copy-Item ReadMe.md,WhatsNew.md,LICENSE.txt "publish/${{ matrix.rid }}" -Force
+
+      - name: Install WiX
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Build zip and MSI
+        shell: pwsh
+        run: |
+          & packaging/windows/package.ps1 `
+            -Version ${{ needs.version.outputs.version }} `
+            -Rid ${{ matrix.rid }} `
+            -Arch ${{ matrix.arch }} `
+            -PublishDir "publish/${{ matrix.rid }}" `
+            -OutputDir packages
+
+      - name: Upload ${{ matrix.rid }} packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.rid }}
+          path: packages/*
+          if-no-files-found: error
+
+  package-linux:
+    name: Package Linux (${{ matrix.rid }})
+    needs: [version, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            os: ubuntu-24.04
+            arch: x86_64
+            sevenzip: 7zz_linux_x64
+          - rid: linux-arm64
+            os: ubuntu-24.04-arm
+            arch: aarch64
+            sevenzip: 7zz_linux_arm64
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Publish ${{ matrix.rid }}
+        run: |
+          dotnet publish XISOStudio -c Release -r ${{ matrix.rid }} --self-contained false \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+            -o "publish/${{ matrix.rid }}"
+          cp ReadMe.md WhatsNew.md LICENSE.txt "publish/${{ matrix.rid }}/"
+
+      - name: Build tar.gz and AppImage
+        run: |
+          chmod +x packaging/linux/package.sh
+          packaging/linux/package.sh \
+            --version ${{ needs.version.outputs.version }} \
+            --rid ${{ matrix.rid }} \
+            --arch ${{ matrix.arch }} \
+            --publish-dir "publish/${{ matrix.rid }}" \
+            --output-dir packages \
+            --seven-zip ${{ matrix.sevenzip }}
+
+      - name: Upload ${{ matrix.rid }} packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.rid }}
+          path: packages/*
+          if-no-files-found: error
+
+  package-macos:
+    name: Package macOS (arm64)
+    needs: [version, test]
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Publish osx-arm64
+        run: |
+          dotnet publish XISOStudio -c Release -r osx-arm64 --self-contained false \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+            -o publish/osx-arm64
+          cp ReadMe.md WhatsNew.md LICENSE.txt publish/osx-arm64/
+
+      - name: Build DMG
+        run: |
+          chmod +x packaging/macos/package.sh
+          packaging/macos/package.sh \
+            --version ${{ needs.version.outputs.version }} \
+            --publish-dir publish/osx-arm64 \
+            --output-dir packages
+
+      - name: Upload macOS package
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-osx-arm64
+          path: packages/*
+          if-no-files-found: error
+
   release:
-    name: Build bundles and publish release
-    needs: test
+    name: Publish GitHub release
+    needs: [version, package-windows, package-linux, package-macos]
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ inputs.tag || github.ref_name }}
+      VERSION: ${{ needs.version.outputs.version }}
 
     steps:
       - name: Checkout
@@ -61,117 +246,68 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+      - name: Download packages
+        uses: actions/download-artifact@v7
         with:
-          dotnet-version: '11.0.x'
+          pattern: packages-*
+          path: artifacts
+          merge-multiple: true
 
-      - name: Determine version
-        id: version
-        run: |
-          if [[ "$TAG" != release_* ]]; then
-            echo "::error::Tag '$TAG' does not match release_MAJOR.MINOR.PATCH"
-            exit 1
-          fi
-          echo "version=${TAG#release_}" >> "$GITHUB_OUTPUT"
-
-      - name: Verify tag matches project version
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
+      - name: Validate packages
+        shell: bash
         run: |
           set -euo pipefail
-          mapfile -t versions < <(grep -oE '<(Version|AssemblyVersion|FileVersion)>[^<]+' XISOStudio/XISOStudio.csproj \
-            | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -u)
-          if [[ ${#versions[@]} -ne 1 || "${versions[0]}" != "$VERSION" ]]; then
-            echo "::error::Tag release_$VERSION does not match the project version (${versions[*]:-none}) in XISOStudio/XISOStudio.csproj. Update the csproj first, or fix the tag."
-            exit 1
-          fi
-          echo "Tag version matches the project version: $VERSION"
-
-      - name: Build bundles
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          declare -A BINARIES=(
-            [win-x64]="XISOStudio.exe 7za.exe 7za_arm64.exe"
-            [win-arm64]="XISOStudio.exe 7za.exe 7za_arm64.exe"
-            [linux-x64]="XISOStudio 7zz_linux_x64"
-            [linux-arm64]="XISOStudio 7zz_linux_arm64"
-            [osx-x64]="XISOStudio 7zz_osx"
-            [osx-arm64]="XISOStudio 7zz_osx"
+          expected=(
+            "XISOStudio-${VERSION}-win-x64.zip"
+            "XISOStudio-${VERSION}-win-x64.msi"
+            "XISOStudio-${VERSION}-win-arm64.zip"
+            "XISOStudio-${VERSION}-win-arm64.msi"
+            "XISOStudio-${VERSION}-linux-x64.tar.gz"
+            "XISOStudio-${VERSION}-linux-x64.AppImage"
+            "XISOStudio-${VERSION}-linux-arm64.tar.gz"
+            "XISOStudio-${VERSION}-linux-arm64.AppImage"
+            "XISOStudio-${VERSION}-macos-arm64.dmg"
           )
-          zip_dir="$PWD/bundles"
-          mkdir -p "$zip_dir"
-          for rid in "${!BINARIES[@]}"; do
-            out="publish/$rid"
-            dotnet publish XISOStudio -c Release -r "$rid" --self-contained false \
-              -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "$out"
-            cp ReadMe.md WhatsNew.md LICENSE.txt "$out/"
-            stage="stage/$rid"
-            mkdir -p "$stage"
-            for file in ${BINARIES[$rid]} 7-Zip-License.txt ReadMe.md WhatsNew.md LICENSE.txt; do
-              cp "$out/$file" "$stage/$file"
-            done
-            chmod +x "$stage/XISOStudio" "$stage"/7zz_* 2>/dev/null || true
-            (cd "$stage" && zip -X -9 "$zip_dir/release_${VERSION}_${rid}.zip" *)
-          done
-          ls -l "$zip_dir"
-
-      - name: Validate bundles
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          declare -A EXPECTED=(
-            [win-x64]="XISOStudio.exe 7za.exe 7za_arm64.exe 7-Zip-License.txt ReadMe.md WhatsNew.md LICENSE.txt"
-            [win-arm64]="XISOStudio.exe 7za.exe 7za_arm64.exe 7-Zip-License.txt ReadMe.md WhatsNew.md LICENSE.txt"
-            [linux-x64]="XISOStudio 7zz_linux_x64 7-Zip-License.txt ReadMe.md WhatsNew.md LICENSE.txt"
-            [linux-arm64]="XISOStudio 7zz_linux_arm64 7-Zip-License.txt ReadMe.md WhatsNew.md LICENSE.txt"
-            [osx-x64]="XISOStudio 7zz_osx 7-Zip-License.txt ReadMe.md WhatsNew.md LICENSE.txt"
-            [osx-arm64]="XISOStudio 7zz_osx 7-Zip-License.txt ReadMe.md WhatsNew.md LICENSE.txt"
-          )
-          for rid in "${!EXPECTED[@]}"; do
-            zip="bundles/release_${VERSION}_${rid}.zip"
-            if [[ ! -f "$zip" ]]; then
-              echo "::error::Missing bundle $zip"
+          for file in "${expected[@]}"; do
+            if [[ ! -f "artifacts/$file" ]]; then
+              echo "::error::Missing release asset: $file"
               exit 1
             fi
-            actual="$(unzip -Z1 "$zip" | sort | tr '\n' ' ' | sed 's/ $//')"
-            expected="$(printf '%s\n' ${EXPECTED[$rid]} | sort | tr '\n' ' ' | sed 's/ $//')"
-            if [[ "$actual" != "$expected" ]]; then
-              echo "::error file=$zip::Unexpected bundle contents. Expected: $expected. Actual: $actual"
-              exit 1
-            fi
-            if [[ "$rid" != win-* ]]; then
-              while read -r mode entry; do
-                if [[ ! "$mode" =~ ^-rwx ]]; then
-                  echo "::error file=$zip::$entry is not executable (mode $mode)"
-                  exit 1
-                fi
-              done < <(zipinfo -l "$zip" | awk '$NF ~ /^(XISOStudio|7zz_)/ { print $1, $NF }')
-            fi
-            echo "Validated $zip"
           done
+
+          win_common="7-Zip-License.txt LICENSE.txt ReadMe.md WhatsNew.md XISOStudio.exe"
+          linux_common="7-Zip-License.txt LICENSE.txt ReadMe.md WhatsNew.md XISOStudio"
+          for arch in x64 arm64; do
+            sevenzip="7za.exe"; [[ "$arch" == "arm64" ]] && sevenzip="7za_arm64.exe"
+            actual="$(unzip -Z1 "artifacts/XISOStudio-${VERSION}-win-${arch}.zip" | sort | tr '\n' ' ' | sed 's/ $//')"
+            wanted="$(printf '%s\n' $win_common $sevenzip | sort | tr '\n' ' ' | sed 's/ $//')"
+            [[ "$actual" == "$wanted" ]] || { echo "::error::Unexpected contents in win-${arch} zip: $actual"; exit 1; }
+          done
+          for arch in x64 arm64; do
+            sevenzip="7zz_linux_x64"; [[ "$arch" == "arm64" ]] && sevenzip="7zz_linux_arm64"
+            actual="$(tar -tzf "artifacts/XISOStudio-${VERSION}-linux-${arch}.tar.gz" | sed "s|^XISOStudio-${VERSION}-linux-${arch}/||" | grep -v '/$' | sort | tr '\n' ' ' | sed 's/ $//')"
+            wanted="$(printf '%s\n' $linux_common $sevenzip | sort | tr '\n' ' ' | sed 's/ $//')"
+            [[ "$actual" == "$wanted" ]] || { echo "::error::Unexpected contents in linux-${arch} tar.gz: $actual"; exit 1; }
+          done
+
+          chmod +x artifacts/*.AppImage
 
       - name: Create checksums
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
         run: |
           set -euo pipefail
-          cd bundles
-          sha256sum "release_${VERSION}_"*.zip > SHA256SUMS.txt
+          cd artifacts
+          sha256sum "XISOStudio-${VERSION}-"* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create release notes
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
         run: |
           set -euo pipefail
           awk -v ver="$VERSION" '
             $0 ~ "^## " ver "$" { found = 1; next }
             found && /^## / { exit }
-            found { print }
+            found
           ' docs/Release-Notes.md > release-notes.md
           if ! grep -q '[^[:space:]]' release-notes.md; then
             echo "::warning::No section for $VERSION in docs/Release-Notes.md; falling back to WhatsNew.md."
@@ -189,10 +325,10 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "XISO Studio ${{ steps.version.outputs.version }}" --notes-file release-notes.md
-            gh release upload "$TAG" bundles/release_*.zip bundles/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --title "XISO Studio $VERSION" --notes-file release-notes.md
+            gh release upload "$TAG" artifacts/XISOStudio-* artifacts/SHA256SUMS.txt --clobber
           else
-            gh release create "$TAG" bundles/release_*.zip bundles/SHA256SUMS.txt \
-              --title "XISO Studio ${{ steps.version.outputs.version }}" \
+            gh release create "$TAG" artifacts/XISOStudio-* artifacts/SHA256SUMS.txt \
+              --title "XISO Studio $VERSION" \
               --notes-file release-notes.md
           fi

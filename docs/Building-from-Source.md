@@ -88,30 +88,57 @@ Supported runtime identifiers:
 |:---|:---|
 | Windows | `win-x64`, `win-arm64` |
 | Linux | `linux-x64`, `linux-arm64` |
-| macOS | `osx-x64`, `osx-arm64` |
+| macOS | `osx-arm64` (Apple Silicon only) |
 
 All RIDs can be cross-published from any OS (the native Avalonia/Skia assets come from NuGet). After extracting a Linux/macOS build, mark the executable runnable with `chmod +x XISOStudio`.
 
-### Release Bundle Layout
+### Release Packages
 
-The release workflow adds the license and documentation files and writes
-`release_<version>_<rid>.zip`. Each archive contains, at its root:
+The release workflow adds the license and documentation files and runs the platform packaging scripts:
 
 ```text
-XISOStudio.exe | XISOStudio
-7za.exe + 7za_arm64.exe | 7zz_linux_x64 | 7zz_linux_arm64 | 7zz_osx
-7-Zip-License.txt
-ReadMe.md
-WhatsNew.md
-LICENSE.txt
+XISOStudio-<version>-win-x64.zip + .msi
+XISOStudio-<version>-win-arm64.zip + .msi
+XISOStudio-<version>-linux-x64.tar.gz + .AppImage
+XISOStudio-<version>-linux-arm64.tar.gz + .AppImage
+XISOStudio-<version>-macos-arm64.dmg
 ```
 
-The Linux and macOS executables keep the Unix execute bit (`0755`) inside the ZIP, and the bundles are
-framework-dependent: end users need the [.NET 11.0 Runtime](https://dotnet.microsoft.com/download/dotnet/11.0).
-A local `SHA256SUMS.txt` is published with every release. Finished bundles are archived in
-`XISOStudio/bin/Release/` (or the absolute path `D:\repo\CSharp_XISOStudio\XISOStudio\bin\Release\`);
-that folder is a permanent append-only archive, so never delete, move, rename, or overwrite any
-existing bundle.
+- Windows ZIPs contain the executable, the matching 7-Zip helper, licenses and docs at the root.
+- Windows MSIs install the same files with shortcuts and an uninstaller (WiX 5.0.2).
+- Linux tarballs contain one top-level folder; AppImages contain an AppDir with `AppRun`, a desktop
+  entry, icon, executable, 7-Zip helper and docs.
+- macOS DMGs contain a `XISO Studio.app` bundle with the executable, 7-Zip helper, icon and docs.
+
+The packages are framework-dependent: end users need the
+[.NET 11.0 Runtime](https://dotnet.microsoft.com/download/dotnet/11.0). A local `SHA256SUMS.txt` is
+published with every release. Finished packages are archived in `XISOStudio/bin/Release/` (or the
+absolute path `D:\repo\CSharp_XISOStudio\XISOStudio\bin\Release\`); that folder is a permanent
+append-only archive, so never delete, move, rename, or overwrite any existing package.
+
+To build a package locally, run the matching script after `dotnet publish` + copying the docs:
+
+```bash
+# Linux x64
+dotnet publish XISOStudio -c Release -r linux-x64 --self-contained false \
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/linux-x64
+cp ReadMe.md WhatsNew.md LICENSE.txt publish/linux-x64/
+packaging/linux/package.sh --version 3.3.0 --rid linux-x64 --arch x86_64 \
+  --publish-dir publish/linux-x64 --output-dir packages --seven-zip 7zz_linux_x64
+
+# Windows (PowerShell)
+dotnet publish XISOStudio -c Release -r win-x64 --self-contained false `
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/win-x64
+Copy-Item ReadMe.md,WhatsNew.md,LICENSE.txt publish/win-x64/
+packaging/windows/package.ps1 -Version 3.3.0 -Rid win-x64 -Arch x64 `
+  -PublishDir publish/win-x64 -OutputDir packages
+
+# macOS Apple Silicon
+dotnet publish XISOStudio -c Release -r osx-arm64 --self-contained false \
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/osx-arm64
+cp ReadMe.md WhatsNew.md LICENSE.txt publish/osx-arm64/
+packaging/macos/package.sh --version 3.3.0 --publish-dir publish/osx-arm64 --output-dir packages
+```
 
 ## Project Notes
 

@@ -303,7 +303,7 @@ Warnings and errors are reported automatically with environment and exception de
 From the [Releases](https://github.com/purelogiccode/XISOStudio/releases) page. The application checks for updates automatically and offers to open the page when a new version exists.
 
 **Is there an installer?**
-No. The application is portable — extract and run (see [Installation](Installation.md)).
+Yes. Windows x64/ARM64 have MSI installers alongside the portable ZIPs; Linux has AppImages alongside the portable tar.gz packages; macOS ships a DMG with a `XISO Studio.app` bundle. See [Installation](Installation.md).
 
 **Can I run multiple instances at once?**
 Not recommended: parallel instances compete for disk bandwidth and the replace-originals workflow becomes risky if they share folders. Temporary-folder cleanup is age-based (six hours) and only removes app-created GUID work folders, so one instance cannot delete another's active folders.
