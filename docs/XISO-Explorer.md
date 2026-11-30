@@ -101,7 +101,7 @@ ZAR archives use the library's hardened extractor, and CHD images are unpacked t
 ## Split and Join
 
 - **Split...** splits the open plain `.iso`/`.xiso` image into sector-aligned `<name>.1.iso`, `<name>.2.iso`, … parts using the conservative FATX size cap (4 GiB − 16 MiB). Part numbers beyond the first are hidden from the file lists so a split set appears once.
-- **Join...** reassembles a set starting at its `.1.iso` part, validates the result, and opens the joined image in the explorer. If the derived `.iso` name already exists, you are asked before it is replaced.
+- **Join...** reassembles a set starting at its `.1.iso` part, validates the result, and opens the joined image in the explorer. If the derived `.iso` name already exists, you are asked before it is replaced. Only a file named `<name>.1.iso` can start a join: selecting a continuation part, a plain ISO, or a compressed container such as `.zar`/`.cso`/`.cci` shows an explanation instead of calling the joiner.
 
 ## Notes and Limitations
 

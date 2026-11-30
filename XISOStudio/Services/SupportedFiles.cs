@@ -59,6 +59,21 @@ public static class SupportedFiles
     }
 
     /// <summary>
+    ///     Returns true when the path is the first part of a split plain ISO set
+    ///     (<c>game.1.iso</c>). Joining only accepts this naming; continuation parts
+    ///     (<c>game.2.iso</c>) and compressed containers such as <c>.zar</c> are rejected
+    ///     with an actionable message.
+    /// </summary>
+    /// <param name="path">Path to inspect; may be <c>null</c>.</param>
+    /// <returns><c>true</c> when the file name ends with <c>.1.iso</c>; otherwise <c>false</c>.</returns>
+    public static bool IsFirstSplitIsoPart(string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+
+        return path.EndsWith(".1.iso", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     ///     Returns true when the path is a plain ISO image (<c>.iso</c>, <c>.xiso</c> or
     ///     <c>.img</c>). Used for ISO files extracted from archives, which are the only
     ///     convertible entries.

@@ -309,6 +309,14 @@ public class XisoSharpService : IXisoSharpService
             _logger.Information(ex, "Not enough disk space to convert '{FileName}'", fileName);
             throw;
         }
+        catch (Exception ex) when (PathHelper.IsDeviceNotReadyError(ex))
+        {
+            DeletePartialOutput(outIsoPath ?? outputPath);
+            _logger.Information(ex,
+                "The drive or device is not ready while converting '{FileName}'.\n\n" +
+                "Reconnect the drive or insert the media, then try again.", fileName);
+            throw;
+        }
         catch (Exception ex) when (PathHelper.IsDeviceIoError(ex))
         {
             DeletePartialOutput(outIsoPath ?? outputPath);

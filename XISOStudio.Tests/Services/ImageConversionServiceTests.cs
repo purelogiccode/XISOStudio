@@ -1,4 +1,5 @@
 using CCISharp;
+using Serilog.Events;
 using XISOSharp;
 using XISOStudio.Models;
 using XISOStudio.Services;
@@ -13,11 +14,14 @@ public sealed class ImageConversionServiceTests : IDisposable
     private readonly string _tempRoot = Path.Combine(Path.GetTempPath(),
         $"ImageConversionServiceTests_{Guid.NewGuid():N}");
 
-    private readonly ImageConversionService _service = new(new TestLogger().Logger);
+    private readonly TestLogger _logger = new();
+
+    private readonly ImageConversionService _service;
 
     public ImageConversionServiceTests()
     {
         Directory.CreateDirectory(_tempRoot);
+        _service = new ImageConversionService(_logger.Logger);
     }
 
     public void Dispose()
@@ -156,5 +160,28 @@ public sealed class ImageConversionServiceTests : IDisposable
             false, new Progress<BatchOperationProgress>(), CancellationToken.None);
 
         Assert.True(status is FileProcessingStatus.InvalidInput or FileProcessingStatus.Failed);
+    }
+
+    [Fact]
+    public async Task TruncatedCciIsReportedAsInvalidInputWithoutWarning()
+    {
+        // Bug report #70591: a damaged CCI surfaced as "CCI read failed at sector ...: I/O
+        // error" and was auto-reported as an application defect. It is an invalid input.
+        var isoPath = CreateIso();
+        var cciPath = Path.Combine(_tempRoot, "truncated.cci");
+        Assert.Equal(CciError.None,
+            await CciWriter.CompressAsync(isoPath, cciPath, new CciWriteOptions { SplitBytes = 0 }));
+
+        var truncatedLength = new FileInfo(cciPath).Length / 2;
+        await using (var stream = new FileStream(cciPath, FileMode.Open, FileAccess.Write, FileShare.None))
+        {
+            stream.SetLength(truncatedLength);
+        }
+
+        var status = await _service.DecompressToIsoAsync(cciPath, Path.Combine(_tempRoot, "out"), "result.iso",
+            false, new Progress<BatchOperationProgress>(), CancellationToken.None);
+
+        Assert.Equal(FileProcessingStatus.InvalidInput, status);
+        Assert.DoesNotContain(_logger.Events, e => e.Level >= LogEventLevel.Warning);
     }
 }

@@ -1680,6 +1680,10 @@ public class OrchestratorService : IOrchestratorService
     /// <returns><c>true</c> when the error is fatal for the batch; otherwise <c>false</c>.</returns>
     internal static bool IsFatalEnvironmentalError(Exception ex)
     {
+        // A drive or device that is not ready (removable media missing, USB drive
+        // disconnected) is environmental even when the message is localized.
+        if (PathHelper.IsDeviceNotReadyError(ex)) return true;
+
         if (PathHelper.IsDeviceIoError(ex)) return true;
 
         if (ex is IOException ioEx)

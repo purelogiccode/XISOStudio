@@ -279,6 +279,45 @@ public class PathHelperTests
     }
 
     [Fact]
+    public void IsDeviceNotReadyErrorWithWin32ErrorCodeReturnsTrue()
+    {
+        var ex = new IOException("drive failure", unchecked((int)0x80070015));
+        Assert.True(PathHelper.IsDeviceNotReadyError(ex));
+    }
+
+    [Theory]
+    [InlineData("The device is not ready.")]
+    [InlineData("The device is not ready. : 'E:\\games\\archive.zip'")]
+    [InlineData("Das Gerät ist nicht bereit.")]
+    [InlineData("Zařízení není připraveno.")]
+    public void IsDeviceNotReadyErrorWithKnownPatternsReturnsTrue(string message)
+    {
+        var ex = new IOException(message);
+        Assert.True(PathHelper.IsDeviceNotReadyError(ex));
+    }
+
+    [Fact]
+    public void IsDeviceNotReadyErrorWithHardwareIoErrorReturnsFalse()
+    {
+        var ex = new IOException("The request could not be performed because of an I/O device error.", 0x45D);
+        Assert.False(PathHelper.IsDeviceNotReadyError(ex));
+    }
+
+    [Fact]
+    public void IsDeviceNotReadyErrorChecksInnerException()
+    {
+        var inner = new IOException("The device is not ready.");
+        var ex = new IOException("outer", inner);
+        Assert.True(PathHelper.IsDeviceNotReadyError(ex));
+    }
+
+    [Fact]
+    public void IsDeviceNotReadyErrorWithNullReturnsFalse()
+    {
+        Assert.False(PathHelper.IsDeviceNotReadyError(null));
+    }
+
+    [Fact]
     public void IsFileInUseErrorWithNullReturnsFalse()
     {
         Assert.False(PathHelper.IsFileInUseError(null));

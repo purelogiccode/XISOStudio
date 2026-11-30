@@ -110,7 +110,7 @@ public class TempFolderCleanupHelperTests : IDisposable
     }
 
     [Fact]
-    public async Task TryDeleteDirectoryWithRetryAsyncLockedDirectoryDoesNotThrowAndLogsWarning()
+    public async Task TryDeleteDirectoryWithRetryAsyncLockedDirectoryDoesNotThrowAndLogsInformation()
     {
         // On Unix an open file does not prevent directory deletion, so the locked-folder
         // retry path (Windows file-locking semantics) cannot be exercised there.
@@ -128,7 +128,10 @@ public class TempFolderCleanupHelperTests : IDisposable
                 TempFolderCleanupHelper.TryDeleteDirectoryWithRetryAsync(tempDir, 2, 10, logger.Logger));
 
             Assert.Null(exception);
-            Assert.True(logger.HasMessage(LogEventLevel.Warning, "Could not delete"));
+            // Locked files are an expected environmental condition and must not be
+            // auto-reported (the bug-report sink forwards Warning and above).
+            Assert.True(logger.HasMessage(LogEventLevel.Information, "Could not delete"));
+            Assert.DoesNotContain(logger.Events, e => e.Level >= LogEventLevel.Warning);
         }
 
         if (Directory.Exists(tempDir))
@@ -476,8 +479,9 @@ public class TempFolderCleanupHelperTests : IDisposable
 
         await TempFolderCleanupHelper.TryDeleteDirectoryWithRetryAsync(missing, 0, 10, logger.Logger);
 
-        Assert.True(logger.HasMessage(LogEventLevel.Warning, "Could not delete"));
-        Assert.True(logger.HasMessage(LogEventLevel.Warning, "after 0 attempts"));
+        Assert.True(logger.HasMessage(LogEventLevel.Information, "Could not delete"));
+        Assert.True(logger.HasMessage(LogEventLevel.Information, "after 0 attempts"));
+        Assert.DoesNotContain(logger.Events, e => e.Level >= LogEventLevel.Warning);
     }
 
     [Fact]
@@ -497,11 +501,12 @@ public class TempFolderCleanupHelperTests : IDisposable
         }
 
         Assert.True(Directory.Exists(root));
-        Assert.True(logger.HasMessage(LogEventLevel.Warning, "after 1 attempts"));
+        Assert.True(logger.HasMessage(LogEventLevel.Information, "after 1 attempts"));
+        Assert.DoesNotContain(logger.Events, e => e.Level >= LogEventLevel.Warning);
     }
 
     [Fact]
-    public async Task TryDeleteDirectoryWithRetryAsyncLockedDirectoryLogsRetryWarning()
+    public async Task TryDeleteDirectoryWithRetryAsyncLockedDirectoryLogsRetryInformation()
     {
         // Locked-folder retry behavior is Windows-specific (see above).
         if (!OperatingSystem.IsWindows()) return;
@@ -516,8 +521,9 @@ public class TempFolderCleanupHelperTests : IDisposable
             await TempFolderCleanupHelper.TryDeleteDirectoryWithRetryAsync(root, 2, 5, logger.Logger);
         }
 
-        Assert.True(logger.HasMessage(LogEventLevel.Warning, "Deletion attempt 1/2 failed"));
-        Assert.True(logger.HasMessage(LogEventLevel.Warning, "files locked"));
+        Assert.True(logger.HasMessage(LogEventLevel.Information, "Deletion attempt 1/2 failed"));
+        Assert.True(logger.HasMessage(LogEventLevel.Information, "files locked"));
+        Assert.DoesNotContain(logger.Events, e => e.Level >= LogEventLevel.Warning);
     }
 
     [Fact]
@@ -607,7 +613,8 @@ public class TempFolderCleanupHelperTests : IDisposable
         {
             await TempFolderCleanupHelper.TryDeleteDirectoryWithRetryAsync(root, 2, 5, logger.Logger);
 
-            Assert.True(logger.HasMessage(LogEventLevel.Warning, "access denied"));
+            Assert.True(logger.HasMessage(LogEventLevel.Information, "access denied"));
+            Assert.DoesNotContain(logger.Events, e => e.Level >= LogEventLevel.Warning);
             Assert.True(File.Exists(readOnlyFile));
         }
         finally

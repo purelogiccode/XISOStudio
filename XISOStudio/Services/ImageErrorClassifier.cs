@@ -28,7 +28,9 @@ public static class ImageErrorClassifier
     /// <summary>
     /// Errors that indicate the input image itself is unsupported or corrupt rather
     /// than an application defect. XISOSharp's low-level reader reports truncated
-    /// images as a plain IOException with a "Read error" message.
+    /// images as a plain IOException with a "Read error" message, and CCISharp reports
+    /// a sector that cannot be read (a damaged index or truncated container) as a plain
+    /// IOException with a "CCI read failed" message.
     /// </summary>
     /// <param name="exception">Exception to inspect.</param>
     /// <returns><c>true</c> when the error indicates an invalid input image; otherwise <c>false</c>.</returns>
@@ -39,7 +41,8 @@ public static class ImageErrorClassifier
         if (HasAnyTypeName(exception, InvalidImageExceptionTypeNames)) return true;
 
         return exception is IOException ioException &&
-               ioException.Message.StartsWith("Read error", StringComparison.OrdinalIgnoreCase);
+               (ioException.Message.StartsWith("Read error", StringComparison.OrdinalIgnoreCase) ||
+                ioException.Message.StartsWith("CCI read failed", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -50,6 +53,11 @@ public static class ImageErrorClassifier
     /// <returns><c>true</c> when the error is an expected user-input image problem; otherwise <c>false</c>.</returns>
     public static bool IsUserInputImageError(Exception exception)
     {
+        // A missing application assembly is an installation problem, even though the
+        // runtime reports it as a FileNotFoundException. It must not be described to the
+        // user as a corrupt or missing image.
+        if (IsMissingApplicationComponentError(exception)) return false;
+
         return IsInvalidImageError(exception) ||
                exception is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException;
     }

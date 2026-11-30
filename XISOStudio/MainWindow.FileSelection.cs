@@ -232,6 +232,16 @@ public partial class MainWindow
             _logger.Information("Loaded {FileCount} file(s) for {Purpose} from {InputFolder}", files.Count, purpose,
                 inputFolder);
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A removable drive that was unplugged, a network share that dropped, or a
+            // folder the user cannot read is an environmental condition, not a defect.
+            // Warning-or-higher events are auto-uploaded as bug reports.
+            _logger.Information(ex,
+                "Could not load the file list for {Purpose} from {InputFolder}: {Message}. " +
+                "Check that the drive or folder is connected and accessible.",
+                purpose, inputFolder, ex.Message);
+        }
         catch (Exception ex)
         {
             _logger.Warning(ex, "Could not load the file list for {Purpose} from {InputFolder}", purpose, inputFolder);

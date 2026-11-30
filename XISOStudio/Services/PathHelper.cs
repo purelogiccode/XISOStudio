@@ -367,6 +367,61 @@ public static class PathHelper
     }
 
     /// <summary>
+    /// Win32 error code ERROR_NOT_READY: the drive or device exists but is not ready
+    /// (removable media is not inserted, a USB drive is disconnected or still spinning up).
+    /// </summary>
+    private const int ErrorNotReady = 0x15;
+
+    /// <summary>
+    /// Determines if an exception reports that the drive or device is not ready. This is
+    /// an environmental condition (removable media missing, USB drive disconnected, optical
+    /// drive still spinning up), not a hardware failure or an application defect.
+    /// </summary>
+    /// <param name="exception">Exception to inspect; may be <c>null</c>.</param>
+    /// <returns><c>true</c> when the exception or its inner exception reports a not-ready device; otherwise <c>false</c>.</returns>
+    public static bool IsDeviceNotReadyError(Exception? exception)
+    {
+        if (exception == null) return false;
+
+        if (HasDeviceNotReadyErrorCode(exception) || MatchesDeviceNotReadyPatterns(exception.Message)) return true;
+
+        return exception.InnerException != null &&
+               (HasDeviceNotReadyErrorCode(exception.InnerException) ||
+                MatchesDeviceNotReadyPatterns(exception.InnerException.Message));
+    }
+
+    /// <summary>
+    /// Checks whether an exception is an <see cref="IOException" /> carrying the Win32
+    /// ERROR_NOT_READY code.
+    /// </summary>
+    /// <param name="exception">Exception to inspect.</param>
+    /// <returns><c>true</c> when the exception carries the not-ready code; otherwise <c>false</c>.</returns>
+    private static bool HasDeviceNotReadyErrorCode(Exception exception)
+    {
+        if (exception is not IOException ioException) return false;
+
+        var hResult = ioException.HResult & 0xFFFF;
+        return hResult == ErrorNotReady;
+    }
+
+    /// <summary>
+    /// Checks whether a message contains a localized "device not ready" pattern.
+    /// </summary>
+    /// <param name="message">Message to inspect.</param>
+    /// <returns><c>true</c> when a not-ready pattern matches; otherwise <c>false</c>.</returns>
+    private static bool MatchesDeviceNotReadyPatterns(string message)
+    {
+        // English plus the common Windows translations seen in bug reports.
+        return message.Contains("device is not ready", StringComparison.OrdinalIgnoreCase) ||
+               message.Contains("drive is not ready", StringComparison.OrdinalIgnoreCase) ||
+               message.Contains("Gerät ist nicht bereit", StringComparison.OrdinalIgnoreCase) ||
+               message.Contains("périphérique n'est pas prêt", StringComparison.OrdinalIgnoreCase) ||
+               message.Contains("dispositivo no está listo", StringComparison.OrdinalIgnoreCase) ||
+               message.Contains("dispositivo non è pronto", StringComparison.OrdinalIgnoreCase) ||
+               message.Contains("Zařízení není připraveno", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Win32 error codes ERROR_SHARING_VIOLATION (0x20) and ERROR_LOCK_VIOLATION (0x21):
     /// the file is held open by another process (antivirus scanner, emulator, Explorer preview, ...).
     /// </summary>

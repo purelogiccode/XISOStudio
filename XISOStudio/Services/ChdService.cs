@@ -173,6 +173,14 @@ public class ChdService : IChdService
             _logger.Information(ex, "Not enough disk space to convert '{FileName}' to CHD", fileName);
             throw;
         }
+        catch (Exception ex) when (PathHelper.IsDeviceNotReadyError(ex))
+        {
+            DeletePartialOutput(outputPath);
+            _logger.Information(ex,
+                "The drive or device is not ready while converting '{FileName}' to CHD.\n\n" +
+                "Reconnect the drive or insert the media, then try again.", fileName);
+            throw;
+        }
         catch (Exception ex) when (PathHelper.IsDeviceIoError(ex))
         {
             DeletePartialOutput(outputPath);

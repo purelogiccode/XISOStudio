@@ -1417,4 +1417,36 @@ public class FileExtractorServiceTests : IDisposable
     }
 
     #endregion
+
+    #region Device Readiness Tests
+
+    [Fact]
+    public async Task ExtractArchiveAsyncNotReadyDriveLogsInformationWithoutWarning()
+    {
+        // ERROR_NOT_READY cannot be simulated on Unix (DriveInfo uses mount points), and
+        // creating a real unready device is not possible in a unit test. Use an unused
+        // Windows drive letter instead; GetDrives() does not list it, so IsReady is false.
+        if (!OperatingSystem.IsWindows()) return;
+
+        var usedDriveLetters = DriveInfo.GetDrives()
+            .Select(static drive => char.ToUpperInvariant(drive.Name[0]))
+            .ToHashSet();
+        var freeDriveLetter = Enumerable.Range('D', 'Z' - 'D' + 1)
+            .Select(static value => (char)value)
+            .FirstOrDefault(letter => !usedDriveLetters.Contains(letter));
+        if (freeDriveLetter == '\0') return;
+
+        var service = CreateService();
+        var archivePath = $"{freeDriveLetter}:\\missing\\archive.zip";
+        var outputDirectory = Path.Combine(_tempDir, "not_ready_out");
+
+        var exception = await Assert.ThrowsAsync<IOException>(() =>
+            service.ExtractArchiveAsync(archivePath, outputDirectory, CancellationToken.None));
+
+        Assert.Contains("not ready", exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.True(_logger.HasMessage(LogEventLevel.Information, "not ready"));
+        Assert.DoesNotContain(_logger.Events, e => e.Level >= LogEventLevel.Warning);
+    }
+
+    #endregion
 }

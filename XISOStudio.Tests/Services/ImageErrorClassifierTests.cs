@@ -44,6 +44,17 @@ public class ImageErrorClassifierTests
         Assert.False(ImageErrorClassifier.IsUserInputImageError(new InvalidOperationException("bug")));
     }
 
+    [Fact]
+    public void IsUserInputImageErrorWithMissingAssemblyReturnsFalse()
+    {
+        var exception = new FileNotFoundException(
+            "Could not load file or assembly 'XISOSharp, Version=2.0.0.0, Culture=neutral, " +
+            "PublicKeyToken=8368ef6ea2a36128'. The system cannot find the file specified.",
+            "XISOSharp, Version=2.0.0.0, Culture=neutral, PublicKeyToken=8368ef6ea2a36128");
+
+        Assert.False(ImageErrorClassifier.IsUserInputImageError(exception));
+    }
+
     [Theory]
     [MemberData(nameof(EnvironmentalIoErrors))]
     public void IsEnvironmentalIoErrorWithIoFailuresReturnsTrue(Exception exception)
@@ -75,6 +86,15 @@ public class ImageErrorClassifierTests
             "truncated entry", new EndOfStreamException("image data ended early"));
 
         Assert.True(ImageErrorClassifier.IsEnvironmentalIoError(exception));
+    }
+
+    [Fact]
+    public void IsInvalidImageErrorWithCciReadFailureReturnsTrue()
+    {
+        var exception = new IOException("CCI read failed at sector 1295879: I/O error");
+
+        Assert.True(ImageErrorClassifier.IsInvalidImageError(exception));
+        Assert.True(ImageErrorClassifier.IsUserInputImageError(exception));
     }
 
     [Fact]
@@ -159,7 +179,8 @@ public class ImageErrorClassifierTests
             new CciException(CciError.CorruptSector),
             new InvalidDataException("not an Xbox DVD image"),
             new EndOfStreamException(),
-            new IOException("Read error while reading sector 0")
+            new IOException("Read error while reading sector 0"),
+            new IOException("CCI read failed at sector 1295879: I/O error")
         ];
     }
 

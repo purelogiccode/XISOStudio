@@ -197,6 +197,32 @@ public class SupportedFilesTests
         Assert.True(SupportedFiles.IsTestable(path));
     }
 
+    [Theory]
+    [InlineData("game.1.iso")]
+    [InlineData("GAME.1.ISO")]
+    [InlineData(@"C:\folder\game.1.iso")]
+    [InlineData("/tmp/my.game.1.iso")]
+    public void IsFirstSplitIsoPartFirstPartReturnsTrue(string path)
+    {
+        Assert.True(SupportedFiles.IsFirstSplitIsoPart(path));
+    }
+
+    [Theory]
+    [InlineData("game.iso")]
+    [InlineData("game.2.iso")]
+    [InlineData("game.10.iso")]
+    [InlineData("game.01.iso")]
+    [InlineData("game.1.xiso")]
+    [InlineData("game.1.cso")]
+    [InlineData("game.1.cci")]
+    [InlineData("EL CHAVO KART-.zar")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void IsFirstSplitIsoPartOtherFilesReturnFalse(string? path)
+    {
+        Assert.False(SupportedFiles.IsFirstSplitIsoPart(path));
+    }
+
     [Fact]
     public void IsTestableSplitPartNumberBeyondIntRangeIsTreatedAsFirstPart()
     {

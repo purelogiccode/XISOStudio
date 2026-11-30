@@ -71,4 +71,32 @@ public sealed class XisoSplitServiceTests : IDisposable
         await Assert.ThrowsAsync<IOException>(() =>
             _service.SplitAsync(isoPath, Path.Combine(_tempRoot, "game"), partSize));
     }
+
+    [Fact]
+    public async Task JoinRejectsNonSplitPartWithActionableMessage()
+    {
+        // Bug reports from 3.2.2: selecting a .zar (or any non-.1.iso file) in the join
+        // picker surfaced the library's ArgumentException as an application defect.
+        var notAPart = Path.Combine(_tempRoot, "EL CHAVO KART-.zar");
+        await File.WriteAllTextAsync(notAPart, "not a split part");
+
+        var exception = await Assert.ThrowsAsync<ArgumentException>(() =>
+            _service.JoinAsync(notAPart, Path.Combine(_tempRoot, "joined.iso")));
+
+        Assert.Contains("*.1.iso", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("EL CHAVO KART-.zar", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task JoinRejectsContinuationPart()
+    {
+        var isoPath = CreateIso();
+        var partSize = Math.Max(2048, new FileInfo(isoPath).Length / 2 / 2048 * 2048);
+        var parts = await _service.SplitAsync(isoPath, Path.Combine(_tempRoot, "game"), partSize);
+
+        var exception = await Assert.ThrowsAsync<ArgumentException>(() =>
+            _service.JoinAsync(parts[1], Path.Combine(_tempRoot, "joined.iso")));
+
+        Assert.Contains("*.1.iso", exception.Message, StringComparison.Ordinal);
+    }
 }

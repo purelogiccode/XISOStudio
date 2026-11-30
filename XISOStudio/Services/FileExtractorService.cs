@@ -242,7 +242,9 @@ public class FileExtractorService : IFileExtractor
                 var drive = new DriveInfo(root);
                 if (!drive.IsReady)
                 {
-                    throw new IOException($"The device is not ready. : '{filePath}'");
+                    // ERROR_NOT_READY (0x15) lets every caller classify this without parsing
+                    // the localized message.
+                    throw new IOException($"The device is not ready. : '{filePath}'", unchecked((int)0x80070015));
                 }
             }
         }
@@ -447,7 +449,8 @@ public class FileExtractorService : IFileExtractor
             throw;
         }
         catch (Exception ex) when (PathHelper.IsDiskSpaceError(ex) || PathHelper.IsNetworkError(ex) ||
-                                   PathHelper.IsDeviceIoError(ex) || IsCloudFileProviderError(ex))
+                                   PathHelper.IsDeviceIoError(ex) || PathHelper.IsDeviceNotReadyError(ex) ||
+                                   IsCloudFileProviderError(ex))
         {
             // Environmental failures (offline drive, network drop, cloud placeholder) are not
             // application defects and must not generate automatic bug reports.
@@ -941,6 +944,14 @@ public class FileExtractorService : IFileExtractor
             var userMessage = $"Not enough disk space to extract {archiveFileName}.\n\n" +
                               "Please free up some space on your drive and try again.";
             _logger.Information("{Message:l}", userMessage);
+            throw new IOException(userMessage, ex);
+        }
+        catch (IOException ex) when (PathHelper.IsDeviceNotReadyError(ex))
+        {
+            var userMessage = $"Error extracting {archiveFileName}: The drive or device is not ready.\n\n" +
+                              "This usually means a removable drive was disconnected, an optical drive has no disc inserted, " +
+                              "or a USB drive is still powering up. Reconnect or insert the media, then try again.";
+            _logger.Information(ex, "{Message:l}", userMessage);
             throw new IOException(userMessage, ex);
         }
         catch (IOException ex) when (PathHelper.IsDeviceIoError(ex))

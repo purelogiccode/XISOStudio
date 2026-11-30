@@ -43,7 +43,7 @@ public static class TempFolderCleanupHelper
                 if (attempt < maxRetries)
                 {
                     var reason = ex is UnauthorizedAccessException ? "access denied" : "files locked";
-                    logger?.Warning(ex,
+                    logger?.Information(ex,
                         "Deletion attempt {Attempt}/{MaxRetries} failed for '{TempFolder}' ({Reason}). Retrying...",
                         attempt, maxRetries, Path.GetFileName(directoryPath), reason);
                     try
@@ -60,12 +60,16 @@ public static class TempFolderCleanupHelper
             }
             catch (Exception ex)
             {
-                logger?.Warning(ex, "Failed to delete '{TempFolder}'", Path.GetFileName(directoryPath));
+                // Cleanup is best-effort and runs from finally blocks; a deletion failure is
+                // an environmental condition and must not generate an automatic bug report.
+                logger?.Information(ex, "Failed to delete '{TempFolder}'", Path.GetFileName(directoryPath));
                 return;
             }
         }
 
-        logger?.Warning("Could not delete '{TempFolder}' after {MaxRetries} attempts. Manual cleanup may be needed.",
+        // A file held open by another process (antivirus, indexer, viewer) is an expected
+        // environmental condition. The folder is left for the age-based startup cleanup.
+        logger?.Information("Could not delete '{TempFolder}' after {MaxRetries} attempts. Manual cleanup may be needed.",
             Path.GetFileName(directoryPath), maxRetries);
     }
 

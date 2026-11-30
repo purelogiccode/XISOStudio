@@ -296,6 +296,14 @@ public sealed class ImageConversionService : IImageConversionService
             _logger.Information(ex, "Not enough disk space to decompress '{FileName}'", fileName);
             throw;
         }
+        catch (Exception ex) when (PathHelper.IsDeviceNotReadyError(ex))
+        {
+            DeletePartialOutput(outputPath);
+            _logger.Information(ex,
+                "The drive or device is not ready while decompressing '{FileName}'.\n\n" +
+                "Reconnect the drive or insert the media, then try again.", fileName);
+            throw;
+        }
         catch (Exception ex) when (PathHelper.IsDeviceIoError(ex))
         {
             DeletePartialOutput(outputPath);

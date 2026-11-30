@@ -318,6 +318,18 @@ public partial class MainWindow
             _logger.Debug(ex, "Loading directory {InternalPath} was canceled", internalPath);
             return;
         }
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+        {
+            // A missing or damaged application assembly is an installation problem, not an
+            // image-input problem or an application defect.
+            _logger.Information(ex, "A required image engine component could not be loaded while reading {InternalPath}",
+                internalPath);
+            await ShowErrorSafeAsync(
+                "XISO Studio could not load one of its image engine components (XISOSharp, ZArchiveSharp, or CHDSharp). " +
+                "The application files may be incomplete or damaged. Please reinstall XISO Studio from the official release and try again.\n\n" +
+                $"Details: {ex.Message}");
+            return;
+        }
         catch (Exception ex) when (ImageErrorClassifier.IsUserInputImageError(ex))
         {
             // A corrupt or unreadable image is an expected condition, not an application defect.
@@ -345,6 +357,23 @@ public partial class MainWindow
         ExplorerDataGrid.ItemsSource = uiItems;
         _currentInternalPath = ImagePaths.Normalize(internalPath);
         UpdateExplorerUiState();
+    }
+
+    /// <summary>
+    ///     Logs and reports a missing or damaged image-engine assembly as an installation
+    ///     problem instead of an application defect, and gives the user a way to fix it.
+    /// </summary>
+    /// <param name="exception">Exception raised while loading the component.</param>
+    /// <param name="operation">Operation that needed the component, used in the log message.</param>
+    private async Task ShowMissingComponentErrorAsync(Exception exception, string operation)
+    {
+        _logger.Information(exception,
+            "A required image engine component could not be loaded while {Operation}: {Message}", operation,
+            exception.Message);
+        await ShowErrorSafeAsync(
+            "XISO Studio could not load one of its image engine components (XISOSharp, ZArchiveSharp, or CHDSharp). " +
+            "The application files may be incomplete or damaged. Please reinstall XISO Studio from the official release and try again.\n\n" +
+            $"Details: {exception.Message}");
     }
 
     /// <summary>Updates the explorer path text and the enabled state of the up button.</summary>
@@ -383,6 +412,17 @@ public partial class MainWindow
         {
             _logger.Debug(ex, "Loading image metadata was canceled");
             return;
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+        {
+            // A missing or damaged application assembly is an installation problem. It must
+            // not be auto-reported as an application defect, and the user needs a fix.
+            _logger.Information(ex,
+                "A required image engine component could not be loaded while reading image metadata: {Message}",
+                ex.Message);
+            metadata = ImageMetadata.Unavailable("", ExplorerFilePathTextBox.Text ?? "", 0,
+                "Metadata could not be read because an image engine component is missing or damaged. " +
+                "Please reinstall XISO Studio from the official release.");
         }
         catch (Exception ex)
         {
@@ -528,6 +568,10 @@ public partial class MainWindow
             _logger.Debug(ex, "Image extraction was canceled");
             UpdateStatus("Extraction canceled.");
         }
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+        {
+            await ShowMissingComponentErrorAsync(ex, "extracting the image");
+        }
         catch (Exception ex) when (ImageErrorClassifier.IsUserInputImageError(ex)
                                    || ImageErrorClassifier.IsEnvironmentalIoError(ex))
         {
@@ -619,6 +663,17 @@ public partial class MainWindow
         var firstPartPath = files[0].TryGetLocalPath();
         if (string.IsNullOrEmpty(firstPartPath)) return;
 
+        if (!SupportedFiles.IsFirstSplitIsoPart(firstPartPath))
+        {
+            _logger.Information("The selected file is not the first part of a split ISO set: {Path}", firstPartPath);
+            await ShowWarningSafeAsync(
+                "Select the first part of a split ISO set. Split parts are named '<game>.1.iso', " +
+                "'<game>.2.iso', and so on; only the '.1.iso' part can be joined.\n\n" +
+                $"'{Path.GetFileName(firstPartPath)}' is not a split ISO first part. " +
+                "Compressed containers such as .zar, .cso, and .cci cannot be joined; decompress them instead.");
+            return;
+        }
+
         var stem = Path.GetFileNameWithoutExtension(firstPartPath);
         if (stem.EndsWith(".1", StringComparison.OrdinalIgnoreCase)) stem = stem[..^2];
 
@@ -659,7 +714,8 @@ public partial class MainWindow
             _logger.Debug(ex, "Image join was canceled");
             UpdateStatus("Join canceled.");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+                                       or ArgumentException)
         {
             _logger.Information(ex, "Could not join '{FirstPart}': {Reason}", firstPartPath, ex.Message);
             await ShowErrorSafeAsync("The split image could not be joined:\n\n" + ex.Message);
@@ -725,6 +781,14 @@ public partial class MainWindow
         {
             _logger.Debug(ex, "Image hash computation was canceled");
             ImageHashesStatusTextBlock.Text = "Hash computation canceled.";
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+        {
+            _logger.Information(ex,
+                "A required image engine component could not be loaded while computing the image hashes: {Message}",
+                ex.Message);
+            ImageHashesStatusTextBlock.Text =
+                "Hashes unavailable: an image engine component is missing or damaged. Please reinstall XISO Studio.";
         }
         catch (Exception ex) when (ImageErrorClassifier.IsUserInputImageError(ex)
                                    || ImageErrorClassifier.IsEnvironmentalIoError(ex))
@@ -895,6 +959,14 @@ public partial class MainWindow
         {
             _logger.Debug(ex, "Loading the XBE preview was canceled");
         }
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+        {
+            _logger.Information(ex,
+                "A required image engine component could not be loaded while loading the XBE preview: {Message}",
+                ex.Message);
+            XbePreviewStatusTextBlock.Text =
+                "Preview unavailable: an image engine component is missing or damaged. Please reinstall XISO Studio.";
+        }
         catch (Exception ex) when (ImageErrorClassifier.IsUserInputImageError(ex)
                                    || ImageErrorClassifier.IsEnvironmentalIoError(ex))
         {
@@ -1017,6 +1089,10 @@ public partial class MainWindow
             catch (OperationCanceledException)
             {
                 _logger.Debug("Extracting and opening file from image was canceled: {FileName}", fileName);
+            }
+            catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+            {
+                await ShowMissingComponentErrorAsync(ex, "extracting a file from the image");
             }
             catch (Exception ex) when (ImageErrorClassifier.IsEnvironmentalIoError(ex) ||
                                        ImageErrorClassifier.IsUserInputImageError(ex))

@@ -45,6 +45,17 @@ public sealed class XisoSplitService : IXisoSplitService
     /// <inheritdoc/>
     public Task<string> JoinAsync(string firstPartPath, string outputPath, CancellationToken token = default)
     {
+        if (!SupportedFiles.IsFirstSplitIsoPart(firstPartPath))
+        {
+            // The library rejects any other name with a generic ArgumentException, which the
+            // UI would report as an application defect. Validate first so the user gets an
+            // actionable message and the failure is classified as an input condition.
+            return Task.FromException<string>(new ArgumentException(
+                "Join expects the first split part (*.1.iso). " +
+                $"'{Path.GetFileName(firstPartPath)}' is not a split ISO part; select the file whose name ends in '.1.iso'.",
+                nameof(firstPartPath)));
+        }
+
         return Task.Run(() =>
         {
             _logger.Information("Joining split image starting at '{FirstPart}' into '{OutputPath}'...",

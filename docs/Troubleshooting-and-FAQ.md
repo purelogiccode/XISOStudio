@@ -237,6 +237,19 @@ is stopped deliberately because continuing could produce corrupt output.
   guidance and are not sent as automatic bug reports. Archive extraction does not retry them as if they
   were transient network glitches.
 
+### The device is not ready / the drive disappeared
+
+**Message pattern:** *"The device is not ready"* (`ERROR_NOT_READY`, Win32 `0x15`), *"A device which does
+not exist was specified"*, or a removable drive that vanishes while a folder is being scanned.
+
+The drive or device exists but cannot be read: a USB drive was unplugged, an optical drive has no disc,
+a card reader has no card inserted, or the drive is still powering up.
+
+- Reconnect the drive, insert the media, and wait for it to appear in File Explorer/Finder before retrying.
+- Copy the source files to a local fixed drive for large batches.
+- These are environmental conditions: they are logged at Information level and do **not** generate an
+  automatic bug report. The batch stops or skips the affected file instead of retrying as a network glitch.
+
 ### The output file is missing or the conversion failed after antivirus activity
 
 Antivirus software can quarantine or delete the freshly created XISO during conversion. XISOSharp writes
