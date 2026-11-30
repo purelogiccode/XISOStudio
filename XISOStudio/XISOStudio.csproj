@@ -85,7 +85,7 @@
         <PackageReference Include="CHDSharp" Version="1.7.3" />
         <PackageReference Include="SharpCompress" Version="0.50.12" />
         <PackageReference Include="StfsSharp" Version="1.0.0" />
-        <PackageReference Include="XISOSharp" Version="2.1.0" />
+        <PackageReference Include="XISOSharp" Version="2.1.1" />
         <PackageReference Include="ZArchiveSharp" Version="1.4.0" />
         <PackageReference Include="Avalonia" Version="12.2.0" />
         <PackageReference Include="Avalonia.Controls.DataGrid" Version="12.1.2" />
