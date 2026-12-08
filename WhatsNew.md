@@ -2,6 +2,29 @@
 
 <!-- Keep this file focused on the newest release. Full history lives in docs/Release-Notes.md. -->
 
+## Version 3.3.1
+
+**Release date:** December 2026
+
+Version 3.3.1 is a reliability patch for damaged installations and vanished source
+paths, bundled with the XISOSharp 2.2.0 and ZArchiveSharp 1.5.0 library updates.
+
+### Highlights
+
+- **Damaged installations stay quiet** - a missing or quarantined `XISOSharp`,
+  `ZArchiveSharp` or `CHDSharp` assembly is treated as an installation problem in
+  every explorer path (browse, drag-out, open, navigate, split and join) and in the
+  dispatcher, background-task and startup handlers. The app shows the reinstall
+  guidance once per session instead of producing an unhandled-exception bug report.
+- **Vanished sources stay quiet** - when the source file or its folder disappears
+  mid-batch (moved folder, unplugged drive), a failed *Replace Originals* delete is
+  logged at Information and no longer generates an automatic bug report.
+- **Library updates** - XISOSharp 2.2.0, ZArchiveSharp 1.5.0, Avalonia 12.2.1,
+  Serilog 4.4.2, Serilog.Sinks.File 8.0.0, Meziantou.Analyzer 3.0.344 and
+  xunit.runner.visualstudio 4.0.2.
+- **Tests** - 1,718 passing; InspectCode reports 0 findings; the solution builds
+  with 0 warnings.
+
 ## Version 3.3.0
 
 **Release date:** November 2026

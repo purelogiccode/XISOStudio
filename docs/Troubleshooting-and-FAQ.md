@@ -61,6 +61,8 @@ The conversion needs to replace (or delete) an existing result, but another prog
 - The delete is retried automatically a few times before giving up; if the file is held continuously, the retry cannot succeed.
 - This is an environmental condition: it is logged at Information level and does **not** generate a bug report.
 
+A related case is the source itself disappearing during the batch: if the file, its folder, or its drive is moved or disconnected while **Replace Originals** runs, the failed delete (`FileNotFoundException`/`DirectoryNotFoundException`, device-not-ready or network errors) is logged at Information as well. The converted output is kept and the batch continues; remove the original manually once the drive is back.
+
 ### A required image engine component could not be loaded
 
 **Message pattern:** *"XISO Studio could not load one of its image engine components ... Please reinstall ..."*
@@ -71,6 +73,8 @@ The release is a framework-dependent single-file build: the managed image engine
 - Verify the archive against the published `SHA256SUMS.txt` before running it.
 - Make sure the [.NET 11.0 Runtime](https://dotnet.microsoft.com/download/dotnet/11.0) is installed; the framework-dependent build cannot start without it.
 - If the message persists after a clean download, reinstall the application.
+
+Since **3.3.1** the same guidance appears for every explorer action that needs an engine — browsing, drag-out, opening an item, navigating, splitting and joining — and from the global dispatcher, background-task and startup handlers. It is shown once per session, so repeated attempts on a damaged installation do not open the dialog again.
 
 This is an installation problem rather than an image-input problem or an application defect, so it is logged at Information level and is **not** sent as an automatic bug report.
 

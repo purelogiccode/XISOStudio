@@ -24,7 +24,7 @@
 [![Powered by ZArchiveSharp](https://img.shields.io/badge/Powered%20by-ZArchiveSharp-8A2BE2.svg)](https://github.com/purelogiccode/ZArchiveSharp)
 [![Powered by SharpCompress](https://img.shields.io/badge/Powered%20by-SharpCompress-8A2BE2.svg)](https://github.com/adamhathcock/sharpcompress)
 [![Formats](https://img.shields.io/badge/formats-ISO%20%7C%20XISO%20%7C%20ZAR%20%7C%20CSO%20%7C%20CCI%20%7C%20CHD%20%7C%20GOD-orange.svg)](#supported-formats)
-[![Tests](https://img.shields.io/badge/tests-1717%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-1718%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
 [![Code analyzers](https://img.shields.io/badge/analyzers-Meziantou%20%7C%20Roslynator-blueviolet)](docs/Architecture.md)
 [![Made with C#](https://img.shields.io/badge/Made%20with-C%23-239120.svg?logo=csharp&logoColor=white)](https://dotnet.microsoft.com/languages/csharp)
 [![Nullable](https://img.shields.io/badge/nullable-enabled-blue.svg)](https://learn.microsoft.com/dotnet/csharp/nullable-references)
@@ -66,6 +66,13 @@ Whether you're managing a large collection of Xbox game backups or verifying the
 ---
 
 ## What's New
+
+### v3.3.1 - damaged installs and vanished sources stay quiet
+
+- **Damaged installations no longer crash the explorer** - a missing `XISOSharp`/`ZArchiveSharp`/`CHDSharp` assembly is classified as an installation problem in browse, drag-out, open, navigate, split and join, and in the dispatcher, background and startup handlers. The app shows reinstall guidance once per session instead of an unhandled-exception report.
+- **Vanished source folders stay quiet** - if a source file, folder or drive disappears while **Replace Originals** runs, the failed delete is logged at Information instead of generating a bug report.
+- **Library updates** - XISOSharp 2.2.0, ZArchiveSharp 1.5.0, Avalonia 12.2.1, Serilog 4.4.2/Serilog.Sinks.File 8.0.0, Meziantou.Analyzer 3.0.344 and xunit.runner.visualstudio 4.0.2.
+- **Tests** - 1,718 tests pass, the solution builds with 0 warnings and InspectCode reports 0 findings.
 
 ### v3.3.0 - native installers, AppImages and a leaner platform matrix
 

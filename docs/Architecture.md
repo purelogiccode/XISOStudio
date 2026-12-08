@@ -183,8 +183,8 @@ Services inject `Serilog.ILogger` and log with structured message templates. Exp
 
 Three layers of defense:
 
-1. **Global handlers** in `App` (`AppDomain.UnhandledException`, `Dispatcher.UIThread.UnhandledException`, `TaskScheduler.UnobservedTaskException`) log through Serilog and keep the app alive where possible; fatal shutdown paths also send a blocking report.
-2. **Per-operation catches** translate known failure classes (disk full, access denied, FAT32 limits, locked files, invalid images) into user-facing messages and log at an appropriate level.
+1. **Global handlers** in `App` (`AppDomain.UnhandledException`, `Dispatcher.UIThread.UnhandledException`, `TaskScheduler.UnobservedTaskException`) log through Serilog and keep the app alive where possible; fatal shutdown paths also send a blocking report. A missing or damaged engine assembly is classified as an installation problem: it is logged at Information, shows the reinstall guidance once per session, and is never uploaded as an application defect - even when an async UI handler fails to compile before its own catches are active.
+2. **Per-operation catches** translate known failure classes (disk full, access denied, FAT32 limits, locked files, invalid images, missing engine assemblies, vanished source paths) into user-facing messages and log at an appropriate level.
 3. **Automatic bug reports** are sent by the Serilog `BugReportSink` for Warning+ events, with complete environment, error, and exception sections; expected environmental errors stay at Information level and are shown to the user instead.
 
 ## Models

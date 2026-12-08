@@ -12,6 +12,7 @@
 
 | Version | Date | Summary |
 |:---|:---|:---|
+| [3.3.1](#331) | December 2026 | Reliability patch: damaged-installation engine errors are handled without unhandled-exception bug reports across browse/drag/open/navigate/split/join; vanished source paths no longer report failed original deletions; XISOSharp 2.2.0, ZArchiveSharp 1.5.0, Avalonia 12.2.1 and Serilog 4.4.2 (1,718 tests passing) |
 | [3.3.0](#330) | November 2026 | Distribution release: Windows x64/ARM64 ZIP + MSI, Linux x64/ARM64 AppImage + tar.gz, macOS Apple Silicon DMG; macOS Intel retired (1,717 tests passing) |
 | [3.2.3](#323) | November 2026 | Reliability patch: locked temp folders, not-ready/disconnected drives, damaged CCI reads, missing engine assemblies, and folder-scan failures stay out of automatic bug reports; joins validate `.1.iso` input; Avalonia 12.2.0, SharpCompress 0.50.12, CHDSharp 1.7.3 (1,717 tests passing) |
 | [3.2.2](#322) | November 2026 | Platform update: the application and test suite target .NET 11 (`net11.0`) and C# 15, and CI/Release build on the .NET 11 SDK; no behavioural changes from 3.2.1 (1,687 tests passing) |
@@ -31,6 +32,47 @@
 | [2.6.0](https://github.com/purelogiccode/XISOStudio/releases/tag/release_2.6.0) | June 2026 | 7-Zip CLI fallback, multilingual network errors, disk-space handling |
 
 ---
+
+## 3.3.1
+
+*December 2026*
+
+**Reliability patch for damaged installations and vanished source paths.** This
+release makes the damaged-installation handling from 3.2.3 effective in every
+explorer path, removes the remaining automatic reports for a source folder or drive
+that disappears while *Replace Originals* runs, and refreshes the library set.
+
+### Highlights
+
+- **Damaged installations never crash the explorer** - a missing or quarantined
+  `XISOSharp`, `ZArchiveSharp`, or `CHDSharp` assembly can make an async UI handler
+  fail to compile before its own exception handlers are active. Browse, drag-out,
+  open, navigate, split, and join now classify that condition in the caller, show
+  the reinstall guidance once per session, and keep it out of the bug-report
+  pipeline. The dispatcher, AppDomain, unobserved-task, and startup handlers apply
+  the same rule.
+- **Vanished sources stay quiet** - if the source file, its folder, or its drive
+  disappears while the batch is running, the *Replace Originals* delete can throw
+  `FileNotFoundException`/`DirectoryNotFoundException` (or a device/network error).
+  These failures are environmental: they are logged at Information, counted as a
+  warning in the batch log, and no longer generate an automatic bug report.
+- **Lifecycle hardening** - the reinstall prompt is shown at most once per session,
+  so repeated drag or open attempts on a broken installation cannot flood the user
+  with dialogs.
+
+### Dependencies
+
+- **XISOSharp 2.2.0** - CLI packaging release; the library API is unchanged.
+- **ZArchiveSharp 1.5.0** - `.NET 11` target, decode fuzzing, and extraction
+  hardening; no wire-format changes.
+- **Avalonia 12.2.1** - UI framework patch.
+- **Serilog 4.4.2**, **Serilog.Sinks.File 8.0.0**, **Meziantou.Analyzer 3.0.344**,
+  and **xunit.runner.visualstudio 4.0.2**.
+
+### Tests
+
+- **1,718 tests passing**, InspectCode reports 0 findings, solution builds with
+  0 warnings.
 
 ## 3.3.0
 
