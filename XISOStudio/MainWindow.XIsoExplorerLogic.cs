@@ -47,6 +47,12 @@ public partial class MainWindow
     /// <summary>Hashes computed for the open image, or an empty list.</summary>
     private IReadOnlyList<ImageMetadataDetail> _currentHashes = [];
 
+    /// <summary>
+    /// Set after the missing-engine-component message has been shown once, so repeated
+    /// explorer actions on a damaged installation do not open a dialog on every attempt.
+    /// </summary>
+    private bool _missingComponentErrorShown;
+
     /// <summary>Stream backing <see cref="_xbePreviewBitmap"/>; kept alive while the bitmap is displayed.</summary>
     private MemoryStream? _xbePreviewStream;
 
@@ -83,6 +89,12 @@ public partial class MainWindow
             ExplorerFilePathTextBox.Text = selectedPath;
             await InitializeExplorerAsync(selectedPath);
         }
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+        {
+            // A missing or damaged engine assembly can surface here when the async explorer
+            // initialization fails to compile before its own handlers are active.
+            await ShowMissingComponentErrorAsync(ex, "opening the image explorer");
+        }
         catch (Exception ex)
         {
             Log.Error(ex, "Error in method BrowseExplorerFile_ClickAsync");
@@ -109,6 +121,12 @@ public partial class MainWindow
 
             ExplorerFilePathTextBox.Text = selectedPath;
             await InitializeExplorerAsync(selectedPath);
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+        {
+            // Same damaged-installation condition as the file picker: report it as an
+            // installation problem, not as an application defect.
+            await ShowMissingComponentErrorAsync(ex, "opening the folder explorer");
         }
         catch (Exception ex)
         {
@@ -362,6 +380,8 @@ public partial class MainWindow
     /// <summary>
     ///     Logs and reports a missing or damaged image-engine assembly as an installation
     ///     problem instead of an application defect, and gives the user a way to fix it.
+    ///     The dialog is shown only once per session to avoid repeated prompts when the
+    ///     user keeps interacting with a damaged installation.
     /// </summary>
     /// <param name="exception">Exception raised while loading the component.</param>
     /// <param name="operation">Operation that needed the component, used in the log message.</param>
@@ -370,6 +390,10 @@ public partial class MainWindow
         _logger.Information(exception,
             "A required image engine component could not be loaded while {Operation}: {Message}", operation,
             exception.Message);
+
+        if (_missingComponentErrorShown) return;
+        _missingComponentErrorShown = true;
+
         await ShowErrorSafeAsync(
             "XISO Studio could not load one of its image engine components (XISOSharp, ZArchiveSharp, or CHDSharp). " +
             "The application files may be incomplete or damaged. Please reinstall XISO Studio from the official release and try again.\n\n" +
@@ -622,6 +646,10 @@ public partial class MainWindow
             _logger.Debug(ex, "Image split was canceled");
             UpdateStatus("Split canceled.");
         }
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+        {
+            await ShowMissingComponentErrorAsync(ex, "splitting the image");
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             _logger.Information(ex, "Could not split '{ImagePath}': {Reason}", imagePath, ex.Message);
@@ -713,6 +741,10 @@ public partial class MainWindow
         {
             _logger.Debug(ex, "Image join was canceled");
             UpdateStatus("Join canceled.");
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+        {
+            await ShowMissingComponentErrorAsync(ex, "joining the split image");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
                                        or ArgumentException)
@@ -1009,6 +1041,10 @@ public partial class MainWindow
                 await OpenFileFromImageAsync(item.Entry, item.Name);
             }
         }
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+        {
+            await ShowMissingComponentErrorAsync(ex, "opening an item from the image");
+        }
         catch (Exception ex)
         {
             _logger.Error(ex, "Error in method ExplorerDataGrid_DoubleTappedAsync");
@@ -1239,140 +1275,163 @@ public partial class MainWindow
     /// <param name="e">The pointer event data.</param>
     private async void ExplorerDataGrid_PointerMovedAsync(object? sender, PointerEventArgs e)
     {
+        // The drag work lives in a separate async method so that a failure to compile it
+        // (for example when an image-engine assembly is missing) surfaces as a normal
+        // exception here and can be classified. Exceptions thrown while an async method's
+        // own state machine is being compiled cannot be caught inside that method.
         try
         {
-            if (_isDragging || _dragPointerArgs is null) return;
-            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-            {
-                // The button was released without a PointerReleased event reaching the
-                // grid (for example after a capture change), so the gesture is stale.
-                _dragPointerArgs = null;
-                return;
-            }
-
-            var currentPosition = e.GetPosition(null);
-            var diff = _dragStartPoint - currentPosition;
-
-            // Check if the pointer has moved enough to start a drag operation
-            if (Math.Abs(diff.X) < MinimumDragDistance && Math.Abs(diff.Y) < MinimumDragDistance) return;
-
-            // Get selected file items (not directories)
-            var selectedItems = ExplorerDataGrid.SelectedItems?
-                .Cast<XisoExplorerItem>()
-                .Where(static i => !i.IsDirectory)
-                .ToList();
-
-            if (selectedItems is not { Count: > 0 }) return;
-
-            var triggerEvent = CreateDragTriggerEvent(e);
-            if (triggerEvent is null) return;
-
-            // One drag gesture per press: do not reuse the stored event after this attempt.
-            _dragPointerArgs = null;
-
-            CancellationToken token;
-            try
-            {
-                token = _explorerCts.Token;
-            }
-            catch (ObjectDisposedException ex)
-            {
-                // The window is shutting down.
-                _logger.Debug(ex, "Skipping drag operation because the window is shutting down");
-                return;
-            }
-
-            string? tempFolder = null;
-            var dragStarted = false;
-            try
-            {
-                _isDragging = true;
-                // Extract files to temp folder for drag operation
-                var totalSize = selectedItems.Sum(static i => i.Entry.Size);
-                var folder = ResolveExplorerTempDirectory(totalSize, "ImageExplorer_DragDrop");
-                tempFolder = folder;
-                Directory.CreateDirectory(folder);
-
-                var tempFiles = new List<string>();
-
-                // Perform extraction while the explorer is held in use.
-                var copied = await UseExplorerAsync(explorer =>
-                {
-                    foreach (var item in selectedItems)
-                    {
-                        var tempPath = Path.Combine(folder, item.Name);
-                        explorer.CopyOut(item.Entry.FullPath, tempPath);
-                        tempFiles.Add(tempPath);
-                    }
-                }, token);
-
-                if (!copied) return;
-
-                // Start drag operation with the file drop list
-                var topLevel = GetTopLevel(this);
-                if (topLevel is not null && tempFiles.Count > 0)
-                {
-                    var data = new DataTransfer();
-                    var addedCount = 0;
-                    foreach (var tempFile in tempFiles)
-                    {
-                        var storageItem = await topLevel.StorageProvider.TryGetFileFromPathAsync(tempFile);
-                        if (storageItem is not null)
-                        {
-                            data.Add(DataTransferItem.CreateFile(storageItem));
-                            addedCount++;
-                        }
-                    }
-
-                    if (addedCount > 0)
-                    {
-                        dragStarted = true;
-                        await DragDrop.DoDragDropAsync(triggerEvent, data, DragDropEffects.Copy);
-                    }
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                _logger.Debug("Drag operation canceled");
-            }
-            catch (Exception ex) when (ImageErrorClassifier.IsEnvironmentalIoError(ex))
-            {
-                // Disk-full, access-denied, and unreadable-path failures are environmental,
-                // not defects, so they are logged below the automatic bug-report threshold.
-                _logger.Information(ex, "Could not prepare files for drag operation: {Message}", ex.Message);
-                await ShowErrorSafeAsync($"Could not prepare files for drag operation: {ex.Message}");
-            }
-            catch (Exception ex) when (ImageErrorClassifier.IsUserInputImageError(ex))
-            {
-                // Truncated or corrupt entries are expected input problems, not defects.
-                _logger.Information(ex, "Could not read the selected files for the drag operation: {Message}",
-                    ex.Message);
-                await ShowErrorSafeAsync($"Could not read the selected files from the image: {ex.Message}");
-            }
-            catch (Exception ex)
-            {
-                _logger.Error(ex, "Failed to prepare files for drag operation");
-                await ShowErrorSafeAsync($"Failed to prepare files for drag operation: {ex.Message}");
-            }
-            finally
-            {
-                // The drop target (for example File Explorer) copies the dropped files
-                // asynchronously after the drop returns, so deleting immediately can
-                // truncate the copy. Keep the files for a while and let the startup
-                // cleanup collect anything left behind after a crash.
-                if (tempFolder != null)
-                {
-                    ScheduleTempFolderCleanup(tempFolder,
-                        dragStarted ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(5));
-                }
-
-                _isDragging = false;
-            }
+            await HandleExplorerDataGridPointerMovedAsync(e);
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+        {
+            // A damaged installation must not produce an unhandled dispatcher exception or
+            // an automatic bug report; give the user the reinstall instructions instead.
+            await ShowMissingComponentErrorAsync(ex, "dragging files out of the image");
         }
         catch (Exception ex)
         {
             _logger.Error(ex, "Drag operation failed");
             await ShowErrorSafeAsync($"Drag operation failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>Performs the drag gesture: extracts the selected files and starts the drop.</summary>
+    /// <param name="e">The pointer event data.</param>
+    private async Task HandleExplorerDataGridPointerMovedAsync(PointerEventArgs e)
+    {
+        if (_isDragging || _dragPointerArgs is null) return;
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            // The button was released without a PointerReleased event reaching the
+            // grid (for example after a capture change), so the gesture is stale.
+            _dragPointerArgs = null;
+            return;
+        }
+
+        var currentPosition = e.GetPosition(null);
+        var diff = _dragStartPoint - currentPosition;
+
+        // Check if the pointer has moved enough to start a drag operation
+        if (Math.Abs(diff.X) < MinimumDragDistance && Math.Abs(diff.Y) < MinimumDragDistance) return;
+
+        // Get selected file items (not directories)
+        var selectedItems = ExplorerDataGrid.SelectedItems?
+            .Cast<XisoExplorerItem>()
+            .Where(static i => !i.IsDirectory)
+            .ToList();
+
+        if (selectedItems is not { Count: > 0 }) return;
+
+        var triggerEvent = CreateDragTriggerEvent(e);
+        if (triggerEvent is null) return;
+
+        // One drag gesture per press: do not reuse the stored event after this attempt.
+        _dragPointerArgs = null;
+
+        CancellationToken token;
+        try
+        {
+            token = _explorerCts.Token;
+        }
+        catch (ObjectDisposedException ex)
+        {
+            // The window is shutting down.
+            _logger.Debug(ex, "Skipping drag operation because the window is shutting down");
+            return;
+        }
+
+        string? tempFolder = null;
+        var dragStarted = false;
+        try
+        {
+            _isDragging = true;
+            // Extract files to temp folder for drag operation
+            var totalSize = selectedItems.Sum(static i => i.Entry.Size);
+            var folder = ResolveExplorerTempDirectory(totalSize, "ImageExplorer_DragDrop");
+            tempFolder = folder;
+            Directory.CreateDirectory(folder);
+
+            var tempFiles = new List<string>();
+
+            // Perform extraction while the explorer is held in use.
+            var copied = await UseExplorerAsync(explorer =>
+            {
+                foreach (var item in selectedItems)
+                {
+                    var tempPath = Path.Combine(folder, item.Name);
+                    explorer.CopyOut(item.Entry.FullPath, tempPath);
+                    tempFiles.Add(tempPath);
+                }
+            }, token);
+
+            if (!copied) return;
+
+            // Start drag operation with the file drop list
+            var topLevel = GetTopLevel(this);
+            if (topLevel is not null && tempFiles.Count > 0)
+            {
+                var data = new DataTransfer();
+                var addedCount = 0;
+                foreach (var tempFile in tempFiles)
+                {
+                    var storageItem = await topLevel.StorageProvider.TryGetFileFromPathAsync(tempFile);
+                    if (storageItem is not null)
+                    {
+                        data.Add(DataTransferItem.CreateFile(storageItem));
+                        addedCount++;
+                    }
+                }
+
+                if (addedCount > 0)
+                {
+                    dragStarted = true;
+                    await DragDrop.DoDragDropAsync(triggerEvent, data, DragDropEffects.Copy);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.Debug("Drag operation canceled");
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+        {
+            // A damaged installation is not an I/O problem with the selected file, even
+            // though the runtime reports the missing assembly as a FileNotFoundException.
+            await ShowMissingComponentErrorAsync(ex, "dragging files out of the image");
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsEnvironmentalIoError(ex))
+        {
+            // Disk-full, access-denied, and unreadable-path failures are environmental,
+            // not defects, so they are logged below the automatic bug-report threshold.
+            _logger.Information(ex, "Could not prepare files for drag operation: {Message}", ex.Message);
+            await ShowErrorSafeAsync($"Could not prepare files for drag operation: {ex.Message}");
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsUserInputImageError(ex))
+        {
+            // Truncated or corrupt entries are expected input problems, not defects.
+            _logger.Information(ex, "Could not read the selected files for the drag operation: {Message}",
+                ex.Message);
+            await ShowErrorSafeAsync($"Could not read the selected files from the image: {ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, "Failed to prepare files for drag operation");
+            await ShowErrorSafeAsync($"Failed to prepare files for drag operation: {ex.Message}");
+        }
+        finally
+        {
+            // The drop target (for example File Explorer) copies the dropped files
+            // asynchronously after the drop returns, so deleting immediately can
+            // truncate the copy. Keep the files for a while and let the startup
+            // cleanup collect anything left behind after a crash.
+            if (tempFolder != null)
+            {
+                ScheduleTempFolderCleanup(tempFolder,
+                    dragStarted ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(5));
+            }
+
+            _isDragging = false;
         }
     }
 
@@ -1408,6 +1467,10 @@ public partial class MainWindow
             if (string.Equals(_currentInternalPath, "/", StringComparison.Ordinal)) return;
 
             await LoadDirectoryAsync(ImagePaths.GetParent(_currentInternalPath));
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+        {
+            await ShowMissingComponentErrorAsync(ex, "navigating the image");
         }
         catch (Exception ex)
         {

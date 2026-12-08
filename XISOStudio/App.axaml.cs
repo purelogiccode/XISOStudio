@@ -33,6 +33,9 @@ public class App : Application
     private IClassicDesktopStyleApplicationLifetime? _desktop;
     private static bool _isLoggingConfigured;
 
+    /// <summary>Set once the damaged-installation dialog has been shown, to avoid repeats.</summary>
+    private static int _missingComponentDialogShown;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="App"/> class and bootstraps the
     /// Serilog pipeline before the UI starts.
@@ -347,6 +350,16 @@ public class App : Application
     {
         if (e.ExceptionObject is Exception exception)
         {
+            // A missing or damaged engine assembly is an installation problem, not an
+            // application defect, so it must not be uploaded as a bug report.
+            if (ImageErrorClassifier.IsMissingApplicationComponentError(exception))
+            {
+                Log.Information(exception,
+                    "AppDomain.UnhandledException: a required image engine component could not be loaded. " +
+                    "The application files may be incomplete or damaged; please reinstall XISO Studio.");
+                return;
+            }
+
             Log.Fatal(exception, "AppDomain.UnhandledException");
             TryReportFatal("AppDomain.UnhandledException", exception);
         }
@@ -354,8 +367,22 @@ public class App : Application
 
     private void OnDispatcherUnhandledException(object? sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        Log.Error(e.Exception, "Application.DispatcherUnhandledException");
         e.Handled = true;
+
+        // A missing or damaged application assembly is an installation problem, not an
+        // application defect. It reaches this handler when an async UI handler fails to
+        // compile before its own catch clauses are active: a state-machine JIT failure
+        // cannot be caught inside the method that owns it. Keep it below the automatic
+        // bug-report threshold and give the user the reinstall instructions instead.
+        if (ImageErrorClassifier.IsMissingApplicationComponentError(e.Exception))
+        {
+            Log.Information(e.Exception,
+                "A required image engine component could not be loaded while handling a UI event");
+            _ = Dispatcher.UIThread.InvokeAsync(ShowMissingComponentMessageAsync);
+            return;
+        }
+
+        Log.Error(e.Exception, "Application.DispatcherUnhandledException");
 
         _ = Dispatcher.UIThread.InvokeAsync(async () =>
         {
@@ -374,9 +401,41 @@ public class App : Application
         });
     }
 
+    /// <summary>Shows the damaged-installation guidance at most once per session.</summary>
+    private async Task ShowMissingComponentMessageAsync()
+    {
+        if (Interlocked.Exchange(ref _missingComponentDialogShown, 1) != 0) return;
+
+        try
+        {
+            if (_messageBoxService != null)
+            {
+                await _messageBoxService.ShowErrorAsync(
+                    "XISO Studio could not load one of its image engine components (XISOSharp, ZArchiveSharp, or CHDSharp). " +
+                    "The application files may be incomplete or damaged. Please reinstall XISO Studio from the official release and try again.");
+            }
+        }
+        catch (Exception displayEx)
+        {
+            Log.Error(displayEx, "Failed to show the missing-component message box");
+        }
+    }
+
     private static void TaskScheduler_UnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
     {
-        Log.Error(e.Exception, "TaskScheduler.UnobservedTaskException");
+        // A fire-and-forget task can fail while the runtime is loading an engine assembly;
+        // that is a damaged installation, not an application defect, and must stay below
+        // the automatic bug-report threshold.
+        if (ImageErrorClassifier.IsMissingApplicationComponentError(e.Exception))
+        {
+            Log.Information(e.Exception,
+                "TaskScheduler.UnobservedTaskException: a required image engine component could not be loaded");
+        }
+        else
+        {
+            Log.Error(e.Exception, "TaskScheduler.UnobservedTaskException");
+        }
+
         e.SetObserved();
     }
 
@@ -384,6 +443,24 @@ public class App : Application
     {
         try
         {
+            // A missing or damaged engine assembly is an installation problem that the user
+            // can fix by reinstalling; it must not be uploaded as an application defect.
+            if (ImageErrorClassifier.IsMissingApplicationComponentError(exception))
+            {
+                Log.Information(exception,
+                    "A required image engine component could not be loaded during {Source}. " +
+                    "The application files may be incomplete or damaged; please reinstall XISO Studio.", source);
+
+                if (_messageBoxService != null)
+                {
+                    await _messageBoxService.ShowErrorAsync(
+                        "XISO Studio could not load one of its image engine components (XISOSharp, ZArchiveSharp, or CHDSharp). " +
+                        "The application files may be incomplete or damaged. Please reinstall XISO Studio from the official release and try again.");
+                }
+
+                return;
+            }
+
             if (isFatal)
             {
                 Log.Fatal(exception, "{Source}", source);

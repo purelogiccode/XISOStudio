@@ -1265,6 +1265,45 @@ public class OrchestratorServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ConvertFilesAsyncDeleteOriginalsMissingSourceFolderLogsInformation()
+    {
+        // Regression test for bug 70899: the source folder disappeared while the batch was
+        // running (disconnected drive or moved folder), so File.Delete threw
+        // DirectoryNotFoundException. That is environmental and must stay below the
+        // automatic bug-report threshold (Warning).
+        var sourceFolder = Path.Combine(_tempDir, "vanishing");
+        Directory.CreateDirectory(sourceFolder);
+        var isoPath = Path.Combine(sourceFolder, "game.iso");
+        await File.WriteAllTextAsync(isoPath, "iso data");
+
+        var xisoSharp = new Mock<IXisoSharpService>();
+        xisoSharp.Setup(static s => s.ConvertIsoAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
+                It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, string _, string _, OutputFormat _, bool _, bool _,
+                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+            {
+                // Remove the whole source folder after the readability probe has passed,
+                // exactly like a drive or folder disappearing mid-batch.
+                Directory.Delete(sourceFolder, true);
+                return Task.FromResult(FileProcessingStatus.Converted);
+            });
+
+        var logger = new TestLogger();
+        var progress = new CollectingProgress();
+        var orchestrator = CreateOrchestrator(new Mock<IFileExtractor>(), FileProcessingStatus.Converted,
+            xisoSharp: xisoSharp, logger: logger);
+
+        await orchestrator.ConvertFilesAsync([isoPath], Path.Combine(_tempDir, "out"), true, false, false,
+            OutputFormat.Xiso, progress, CloudRetrySkip, CancellationToken.None);
+
+        Assert.True(logger.HasMessage(LogEventLevel.Information, "Could not delete original file"));
+        Assert.DoesNotContain(logger.Events, e => e.Level >= LogEventLevel.Warning);
+        Assert.Contains(progress.Reports,
+            p => p.LogMessage?.Contains("Could not delete original", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
     public async Task TestFilesAsyncWithoutMoveFlagsLeavesImagesInPlace()
     {
         var isoPath = CreateTempFile("game.iso", "iso data");

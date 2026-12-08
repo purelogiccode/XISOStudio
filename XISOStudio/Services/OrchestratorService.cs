@@ -916,9 +916,11 @@ public class OrchestratorService : IOrchestratorService
                         { LogMessage = $"Warning: Could not delete original {originalFileName}: {ex.Message}" });
 
                     // A source file held open by another process (emulator, antivirus, Explorer
-                    // preview) is environmental and must not generate an automatic bug report.
+                    // preview), already removed, or living on a drive or folder that disappeared
+                    // mid-batch is environmental and must not generate an automatic bug report.
                     if (PathHelper.IsFileInUseError(ex) || PathHelper.IsDeviceIoError(ex) ||
-                        PathHelper.IsNetworkError(ex) || ex is UnauthorizedAccessException)
+                        PathHelper.IsDeviceNotReadyError(ex) || PathHelper.IsNetworkError(ex) ||
+                        ex is UnauthorizedAccessException or FileNotFoundException or DirectoryNotFoundException)
                     {
                         _logger.Information(ex, "Could not delete original file {FileName}", originalFileName);
                     }
