@@ -18,7 +18,7 @@
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
-        <PackageReference Include="Meziantou.Analyzer" Version="3.0.343">
+        <PackageReference Include="Meziantou.Analyzer" Version="3.0.344">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
@@ -31,11 +31,11 @@
         <PackageReference Include="CCISharp" Version="1.1.0" />
         <PackageReference Include="StfsSharp" Version="1.0.0" />
         <PackageReference Include="xunit" Version="2.9.3" />
-        <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">
+        <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
         </PackageReference>
-        <PackageReference Include="ZArchiveSharp" Version="1.4.0" />
+        <PackageReference Include="ZArchiveSharp" Version="1.5.0" />
     </ItemGroup>
 
     <ItemGroup>
