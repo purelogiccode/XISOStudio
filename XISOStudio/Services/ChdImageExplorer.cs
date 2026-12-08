@@ -20,9 +20,6 @@ internal sealed class ChdImageExplorer : IImageExplorer
     /// <summary>Decompressed hunks kept in the reader's LRU cache (hunks are 4 KiB for DVD CHDs).</summary>
     private const int HunkCacheSize = 32;
 
-    /// <summary>Hunks pre-decompressed in the background to keep sequential reads ahead of the UI.</summary>
-    private const int ReadAheadHunks = 8;
-
     /// <summary>Open CHD handle; owned and disposed by <see cref="_stream"/>.</summary>
     private readonly ChdFile _chd;
 
@@ -60,10 +57,12 @@ internal sealed class ChdImageExplorer : IImageExplorer
             throw new InvalidDataException($"Not a valid CHD image ({error.GetMessage()}): {chdPath}");
         }
 
-        // Browsing and extraction walk hunks in order. The defaults retain a single hunk and
-        // decode synchronously, so configure an LRU cache and background read-ahead first.
+        // Browsing and extraction walk hunks in order. The defaults retain a single hunk, so
+        // configure the LRU cache. CHDSharp 1.7.3's background read-ahead intermittently
+        // returns corrupt hunks under concurrent load (Chderrinvaliddata/Chderrdecompressionerror),
+        // so it stays disabled; the cache still avoids re-decompressing revisited hunks.
         chd.ConfigureCache(HunkCacheSize);
-        chd.ConfigureReadAhead(ReadAheadHunks);
+        chd.ConfigureReadAhead(0);
 
         var streamError = ChdFile.OpenAsStream(chd, ownsChd: true, out var stream);
         if (streamError != ChdError.Chderrnone)

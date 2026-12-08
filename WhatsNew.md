@@ -19,6 +19,10 @@ paths, bundled with the XISOSharp 2.2.0 and ZArchiveSharp 1.5.0 library updates.
 - **Vanished sources stay quiet** - when the source file or its folder disappears
   mid-batch (moved folder, unplugged drive), a failed *Replace Originals* delete is
   logged at Information and no longer generates an automatic bug report.
+- **Reliable CHD reads** - CHDSharp 1.7.3's background read-ahead is disabled in the
+  hash, explorer, integrity and decompression paths because it could intermittently
+  return `Chderrinvaliddata`/`Chderrdecompressionerror` for valid images under
+  concurrent load. The 32-hunk cache stays enabled, so repeated reads remain fast.
 - **Library updates** - XISOSharp 2.2.0, ZArchiveSharp 1.5.0, Avalonia 12.2.1,
   Serilog 4.4.2, Serilog.Sinks.File 8.0.0, Meziantou.Analyzer 3.0.344 and
   xunit.runner.visualstudio 4.0.2.

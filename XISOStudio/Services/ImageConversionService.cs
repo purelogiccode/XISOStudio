@@ -21,9 +21,6 @@ public sealed class ImageConversionService : IImageConversionService
     /// <summary>Decompressed hunks kept by the CHD reader while copying.</summary>
     private const int HunkCacheSize = 32;
 
-    /// <summary>Hunks pre-decompressed by the CHD reader while copying.</summary>
-    private const int ReadAheadHunks = 8;
-
     private readonly ILogger _logger;
 
     /// <summary>
@@ -426,7 +423,10 @@ public sealed class ImageConversionService : IImageConversionService
         }
 
         chd.ConfigureCache(HunkCacheSize);
-        chd.ConfigureReadAhead(ReadAheadHunks);
+        // CHDSharp 1.7.3's background read-ahead intermittently returns corrupt hunks under
+        // concurrent load (Chderrinvaliddata/Chderrdecompressionerror), so it stays disabled;
+        // the multi-hunk cache still avoids re-decompressing revisited hunks.
+        chd.ConfigureReadAhead(0);
 
         var streamError = ChdFile.OpenAsStream(chd, ownsChd: true, out var stream);
         if (streamError != ChdError.Chderrnone)

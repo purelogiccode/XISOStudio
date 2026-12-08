@@ -71,6 +71,7 @@ Whether you're managing a large collection of Xbox game backups or verifying the
 
 - **Damaged installations no longer crash the explorer** - a missing `XISOSharp`/`ZArchiveSharp`/`CHDSharp` assembly is classified as an installation problem in browse, drag-out, open, navigate, split and join, and in the dispatcher, background and startup handlers. The app shows reinstall guidance once per session instead of an unhandled-exception report.
 - **Vanished source folders stay quiet** - if a source file, folder or drive disappears while **Replace Originals** runs, the failed delete is logged at Information instead of generating a bug report.
+- **Reliable CHD reads** - CHDSharp 1.7.3's background read-ahead is disabled in the hash, explorer, integrity and decompression paths after it intermittently returned `Chderrinvaliddata`/`Chderrdecompressionerror` for valid CHDs under concurrent load; the 32-hunk cache remains enabled.
 - **Library updates** - XISOSharp 2.2.0, ZArchiveSharp 1.5.0, Avalonia 12.2.1, Serilog 4.4.2/Serilog.Sinks.File 8.0.0, Meziantou.Analyzer 3.0.344 and xunit.runner.visualstudio 4.0.2.
 - **Tests** - 1,718 tests pass, the solution builds with 0 warnings and InspectCode reports 0 findings.
 

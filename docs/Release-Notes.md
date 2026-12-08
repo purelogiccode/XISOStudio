@@ -56,6 +56,10 @@ that disappears while *Replace Originals* runs, and refreshes the library set.
   `FileNotFoundException`/`DirectoryNotFoundException` (or a device/network error).
   These failures are environmental: they are logged at Information, counted as a
   warning in the batch log, and no longer generate an automatic bug report.
+- **Reliable CHD reads** - CHDSharp 1.7.3's background read-ahead could intermittently
+  return `Chderrinvaliddata` or `Chderrdecompressionerror` for valid CHDs under
+  concurrent load. It is now disabled in hashing, integrity testing, exploration and
+  decompression; the 32-hunk decompressed cache remains enabled.
 - **Lifecycle hardening** - the reinstall prompt is shown at most once per session,
   so repeated drag or open attempts on a broken installation cannot flood the user
   with dialogs.

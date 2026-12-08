@@ -124,7 +124,11 @@ public sealed class ImageHashService : IImageHashService
         }
 
         chd.ConfigureCache(32);
-        chd.ConfigureReadAhead(8);
+        // CHDSharp 1.7.3's background read-ahead intermittently returns corrupt hunks under
+        // concurrent load (Chderrinvaliddata/Chderrdecompressionerror). The 32-hunk cache
+        // already keeps sequential reads fast, so read-ahead stays disabled until the
+        // library fixes the race.
+        chd.ConfigureReadAhead(0);
 
         var streamError = ChdFile.OpenAsStream(chd, ownsChd: true, out var stream);
         if (streamError != ChdError.Chderrnone)

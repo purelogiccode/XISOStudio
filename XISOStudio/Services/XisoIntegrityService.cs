@@ -472,9 +472,11 @@ public class XisoIntegrityService : IXisoIntegrityService
             return false;
         }
 
-        // The audit walks the image sequentially; decode whole hunks ahead of the reader.
+        // The audit walks the image sequentially; the 32-hunk cache avoids re-decompression.
+        // CHDSharp 1.7.3's background read-ahead intermittently returns corrupt hunks under
+        // concurrent load (Chderrinvaliddata/Chderrdecompressionerror), so it stays disabled.
         chd.ConfigureCache(32);
-        chd.ConfigureReadAhead(8);
+        chd.ConfigureReadAhead(0);
 
         var openError = ChdFile.OpenAsStream(chd, ownsChd: true, out var chdStream);
         if (openError != ChdError.Chderrnone)

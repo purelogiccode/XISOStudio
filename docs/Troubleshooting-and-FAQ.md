@@ -171,6 +171,16 @@ The explorer shows the same message when you open a file that is not an Xbox ima
 - Since **3.0.3**, these expected rejections are logged at Information and are **not** uploaded as
   bug reports; the message explains what to select instead.
 
+### A CHD reports "CHD read failed ... Chderrinvaliddata"
+
+CHDSharp 1.7.3's background read-ahead could intermittently return
+`Chderrinvaliddata`/`Chderrdecompressionerror` for a valid CHD when several CHD
+operations ran at once. Since **3.3.1** the application disables read-ahead for
+hashing, integrity testing, exploration and decompression while keeping the 32-hunk
+decompressed cache, so valid CHDs read reliably. If the error persists on a freshly
+downloaded file, the CHD itself is likely corrupt or is not an Xbox DVD image;
+re-create it with `chdman createdvd` or check it on the **Test Integrity** tab.
+
 ### The test fails: should I repair or salvage the image?
 
 Both recovery actions are on the **Test Integrity** tab, below the start button. The right choice
