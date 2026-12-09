@@ -76,7 +76,7 @@ This page describes the repository itself: where things live, how releases are m
 
 - The primary branch is **`master`**.
 - **Releases** are tagged on GitHub and published on the [Releases](https://github.com/purelogiccode/XISOStudio/releases) page with Windows ZIP/MSI, Linux tar.gz/AppImage and macOS Apple Silicon DMG packages.
-- **Versioning:** `MAJOR.MINOR.PATCH` (currently 3.3.1, December 2026). Releases are tagged `release_MAJOR.MINOR.PATCH` (for example `release_3.3.1`), and release assets use the `XISOStudio-<MAJOR.MINOR.PATCH>-<rid>.<ext>` naming (ZIP/MSI, tar.gz/AppImage, or DMG). The application's update checker extracts the numeric version from the latest release tag, so keep the `MAJOR.MINOR.PATCH` part intact.
+- **Versioning:** `MAJOR.MINOR.PATCH` (currently 3.3.2, December 2026). Releases are tagged `release_MAJOR.MINOR.PATCH` (for example `release_3.3.2`), and release assets use the `XISOStudio-<MAJOR.MINOR.PATCH>-<rid>.<ext>` naming (ZIP/MSI, tar.gz/AppImage, or DMG). The application's update checker extracts the numeric version from the latest release tag, so keep the `MAJOR.MINOR.PATCH` part intact.
 
 ## Contributing
 

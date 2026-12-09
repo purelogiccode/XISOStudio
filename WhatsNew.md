@@ -2,6 +2,39 @@
 
 <!-- Keep this file focused on the newest release. Full history lives in docs/Release-Notes.md. -->
 
+## Version 3.3.2
+
+**Release date:** December 2026
+
+Version 3.3.2 fixes archive conversion for multi-image and split-image
+archives, names outputs after the archive, and removes the long pause that an
+unreachable mapped network drive could add to startup and to every batch.
+
+### Highlights
+
+- **Every image in an archive converts** - `.zip`, `.7z` and `.rar` inputs no
+  longer stop after the first ISO. Every ISO/XISO/IMG inside is extracted and
+  converted, so multi-disc archives produce one output per disc. Split ISO sets
+  (`game.1.iso` + `game.2.iso`) are read as a whole through their first part
+  instead of being converted as two independent images.
+- **Outputs keep the archive name** - a single-image archive names its output
+  after the archive (for example `Outlaw Volleyball (Europe) (Beta).chd`)
+  instead of the short internal image name (`dnl-ovp.chd`). Multi-image
+  archives keep each entry's name so the discs remain distinguishable.
+- **Temporary-folder cleanup no longer stalls** - the cleanup scan checks a
+  drive's type before asking Windows whether it is ready. Disconnected mapped
+  network and optical drives are skipped without probing, so they no longer
+  add 20-60 seconds to startup or to the pre-operation cleanup before a batch.
+  The same ordering fix applies to the disk monitor's fallback drive search.
+- **Cleanup progress is logged** - the log now shows the scan start, elapsed
+  time, orphaned-folder count, removed folders, and the pre-operation duration,
+  so a long cleanup is no longer silent.
+- **Dependencies** - Meziantou.Analyzer 3.0.346, Microsoft.NET.Test.Sdk
+  18.13.0, Microsoft.Extensions.DependencyInjection/Http 11.0.1 and
+  System.Diagnostics.PerformanceCounter 11.0.1.
+- **Tests** - 1,725 passing; InspectCode reports 0 findings; the solution builds
+  with 0 warnings.
+
 ## Version 3.3.1
 
 **Release date:** December 2026

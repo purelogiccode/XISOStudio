@@ -12,6 +12,7 @@
 
 | Version | Date | Summary |
 |:---|:---|:---|
+| [3.3.2](#332) | December 2026 | Archive and cleanup patch: every ISO in multi-image archives is converted, single-image outputs use the archive name, split ISO sets are read through their first part, and disconnected network drives no longer stall temporary-folder cleanup (1,725 tests passing) |
 | [3.3.1](#331) | December 2026 | Reliability patch: damaged-installation engine errors are handled without unhandled-exception bug reports across browse/drag/open/navigate/split/join; vanished source paths no longer report failed original deletions; XISOSharp 2.2.0, ZArchiveSharp 1.5.0, Avalonia 12.2.1 and Serilog 4.4.2 (1,718 tests passing) |
 | [3.3.0](#330) | November 2026 | Distribution release: Windows x64/ARM64 ZIP + MSI, Linux x64/ARM64 AppImage + tar.gz, macOS Apple Silicon DMG; macOS Intel retired (1,717 tests passing) |
 | [3.2.3](#323) | November 2026 | Reliability patch: locked temp folders, not-ready/disconnected drives, damaged CCI reads, missing engine assemblies, and folder-scan failures stay out of automatic bug reports; joins validate `.1.iso` input; Avalonia 12.2.0, SharpCompress 0.50.12, CHDSharp 1.7.3 (1,717 tests passing) |
@@ -32,6 +33,50 @@
 | [2.6.0](https://github.com/purelogiccode/XISOStudio/releases/tag/release_2.6.0) | June 2026 | 7-Zip CLI fallback, multilingual network errors, disk-space handling |
 
 ---
+
+## 3.3.2
+
+*December 2026*
+
+**Archive conversion and cleanup patch.** Archives with more than one image now
+convert completely, single-image archives name their output after the archive,
+split ISO sets are handled as one image, and temporary-folder cleanup no longer
+waits for disconnected network drives.
+
+### Highlights
+
+- **Every image in an archive converts** - the extractor previously wrote only
+  the first ISO and recorded the rest as skipped. It now extracts every
+  ISO/XISO/IMG entry and the orchestrator converts each one, so a multi-disc
+  archive produces one output per disc. Only unsafe archive entries are
+  reported as skipped.
+- **Outputs use the archive name** - a single-image archive names its output
+  after the archive instead of the internal image name: for example,
+  `Outlaw Volleyball (Europe) (Beta).zip` containing `dnl-ovp.iso` now produces
+  `Outlaw Volleyball (Europe) (Beta).chd`. Archives with several images keep
+  the entry names so each disc stays distinguishable, and name collisions still
+  receive a numbered suffix.
+- **Split ISO sets are one image** - when an archive contains
+  `game.1.iso` + `game.2.iso`, only the `.1.iso` part is handed to XISOSharp,
+  which reads the whole set through its split-set view. The continuation part
+  is no longer treated as a separate (and invalid) standalone image.
+- **Cleanup no longer stalls on network drives** - temporary-folder cleanup now
+  checks `DriveType` before `DriveInfo.IsReady`, so a disconnected mapped
+  network or optical drive is skipped without waiting for its 20-60 second
+  timeout. The same ordering fix is applied to the disk monitor's fallback
+  drive search.
+- **Cleanup progress is visible in the log** - startup and pre-operation
+  cleanup log the scan start, elapsed time, number of orphaned folders found,
+  number removed, and the total pre-operation duration.
+- **Dependencies** - Meziantou.Analyzer 3.0.346, Microsoft.NET.Test.Sdk
+  18.13.0, Microsoft.Extensions.DependencyInjection 11.0.1,
+  Microsoft.Extensions.Http 11.0.1 and System.Diagnostics.PerformanceCounter
+  11.0.1.
+
+### Tests
+
+- **1,725 tests passing**, InspectCode reports 0 findings, solution builds with
+  0 warnings.
 
 ## 3.3.1
 

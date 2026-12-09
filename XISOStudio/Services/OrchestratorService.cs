@@ -548,7 +548,15 @@ public class OrchestratorService : IOrchestratorService
             if (extracted)
             {
                 var extractedFiles = Directory.GetFiles(tempDir, "*.*", SearchOption.AllDirectories);
-                var isoFiles = extractedFiles.Where(SupportedFiles.IsIso).ToList();
+
+                // A split ISO set is read as a whole through its .1.iso part by XISOSharp.
+                // Converting the .2.iso continuation as a separate image would fail, so only
+                // the first part is handed to the conversion engine; the continuation parts
+                // are still present on disk and are consumed through the split-set view.
+                var isoFiles = extractedFiles
+                    .Where(SupportedFiles.IsIso)
+                    .Where(static file => !SupportedFiles.IsSplitContinuationPart(file))
+                    .ToList();
                 isoFileCount = isoFiles.Count;
                 var archiveBaseName = Path.GetFileNameWithoutExtension(archivePath);
 

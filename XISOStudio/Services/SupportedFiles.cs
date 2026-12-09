@@ -130,7 +130,7 @@ public static class SupportedFiles
     /// </summary>
     /// <param name="path">Path to inspect.</param>
     /// <returns><c>true</c> when the file is a continuation part of a split image; otherwise <c>false</c>.</returns>
-    private static bool IsSplitContinuationPart(string path)
+    internal static bool IsSplitContinuationPart(string path)
     {
         var extension = Path.GetExtension(path);
         if (extension.Equals(".cso", StringComparison.OrdinalIgnoreCase))

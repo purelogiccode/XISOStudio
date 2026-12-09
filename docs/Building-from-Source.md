@@ -123,21 +123,21 @@ To build a package locally, run the matching script after `dotnet publish` + cop
 dotnet publish XISOStudio -c Release -r linux-x64 --self-contained false \
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/linux-x64
 cp ReadMe.md WhatsNew.md LICENSE.txt publish/linux-x64/
-packaging/linux/package.sh --version 3.3.1 --rid linux-x64 --arch x86_64 \
+packaging/linux/package.sh --version 3.3.2 --rid linux-x64 --arch x86_64 \
   --publish-dir publish/linux-x64 --output-dir packages --seven-zip 7zz_linux_x64
 
 # Windows (PowerShell)
 dotnet publish XISOStudio -c Release -r win-x64 --self-contained false `
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/win-x64
 Copy-Item ReadMe.md,WhatsNew.md,LICENSE.txt publish/win-x64/
-packaging/windows/package.ps1 -Version 3.3.1 -Rid win-x64 -Arch x64 `
+packaging/windows/package.ps1 -Version 3.3.2 -Rid win-x64 -Arch x64 `
   -PublishDir publish/win-x64 -OutputDir packages
 
 # macOS Apple Silicon
 dotnet publish XISOStudio -c Release -r osx-arm64 --self-contained false \
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/osx-arm64
 cp ReadMe.md WhatsNew.md LICENSE.txt publish/osx-arm64/
-packaging/macos/package.sh --version 3.3.1 --publish-dir publish/osx-arm64 --output-dir packages
+packaging/macos/package.sh --version 3.3.2 --publish-dir publish/osx-arm64 --output-dir packages
 ```
 
 ## Project Notes

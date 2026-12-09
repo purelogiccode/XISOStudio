@@ -24,7 +24,7 @@
 [![Powered by ZArchiveSharp](https://img.shields.io/badge/Powered%20by-ZArchiveSharp-8A2BE2.svg)](https://github.com/purelogiccode/ZArchiveSharp)
 [![Powered by SharpCompress](https://img.shields.io/badge/Powered%20by-SharpCompress-8A2BE2.svg)](https://github.com/adamhathcock/sharpcompress)
 [![Formats](https://img.shields.io/badge/formats-ISO%20%7C%20XISO%20%7C%20ZAR%20%7C%20CSO%20%7C%20CCI%20%7C%20CHD%20%7C%20GOD-orange.svg)](#supported-formats)
-[![Tests](https://img.shields.io/badge/tests-1718%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-1725%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
 [![Code analyzers](https://img.shields.io/badge/analyzers-Meziantou%20%7C%20Roslynator-blueviolet)](docs/Architecture.md)
 [![Made with C#](https://img.shields.io/badge/Made%20with-C%23-239120.svg?logo=csharp&logoColor=white)](https://dotnet.microsoft.com/languages/csharp)
 [![Nullable](https://img.shields.io/badge/nullable-enabled-blue.svg)](https://learn.microsoft.com/dotnet/csharp/nullable-references)
@@ -66,6 +66,15 @@ Whether you're managing a large collection of Xbox game backups or verifying the
 ---
 
 ## What's New
+
+### v3.3.2 - every disc in an archive, faster startup
+
+- **All discs convert** - `.zip`/`.7z`/`.rar` archives no longer stop after the first ISO; every ISO/XISO/IMG inside is extracted and converted. Multi-disc archives produce one output per disc, and split ISO sets are read through their first part.
+- **Archive-based output names** - a single-image archive names its output after the archive (for example `Outlaw Volleyball (Europe) (Beta).chd`) instead of the internal short name (`dnl-ovp.chd`); multi-image archives keep entry names so discs stay distinct.
+- **Fast temporary-folder cleanup** - startup and pre-operation cleanup now check a drive's type before asking whether it is ready, so a disconnected mapped network drive no longer adds 20-60 seconds to every batch. Only fixed drives are probed.
+- **Background cleanup is visible** - the log reports the scan duration, the orphaned-folder count, removed folders, and the pre-operation duration, so a slow cleanup is no longer silent.
+- **Dependencies** - Meziantou.Analyzer 3.0.346, Microsoft.NET.Test.Sdk 18.13.0, Microsoft.Extensions.DependencyInjection/Http 11.0.1 and System.Diagnostics.PerformanceCounter 11.0.1.
+- **Tests** - 1,725 tests pass, the solution builds with 0 warnings and InspectCode reports 0 findings.
 
 ### v3.3.1 - damaged installs and vanished sources stay quiet
 

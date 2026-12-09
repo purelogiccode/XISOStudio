@@ -586,6 +586,39 @@ public class OrchestratorServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ConvertAsyncSplitIsoArchiveConvertsOnlyTheFirstPart()
+    {
+        var archivePath = CreateTempFile("split-game.zip", "archive data");
+        var extractor = CreateExtractor((200L, 2), path =>
+        {
+            Directory.CreateDirectory(path);
+            File.WriteAllText(Path.Combine(path, "game.1.iso"), "part 1");
+            File.WriteAllText(Path.Combine(path, "game.2.iso"), "part 2");
+        }, new ArchiveExtractionResult(true, []));
+        var convertedInputs = new List<string>();
+        var outputNames = new List<string>();
+        var xisoSharp = new Mock<IXisoSharpService>();
+        xisoSharp.Setup(static s => s.ConvertIsoAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
+                It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string input, string _, string outputName, OutputFormat _, bool _, bool _,
+                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+            {
+                convertedInputs.Add(Path.GetFileName(input));
+                outputNames.Add(outputName);
+                return FileProcessingStatus.Converted;
+            });
+        var orchestrator = CreateOrchestrator(extractor, FileProcessingStatus.Converted, xisoSharp: xisoSharp);
+
+        await orchestrator.ConvertFilesAsync([archivePath], Path.Combine(_tempDir, "out"), true, false, false,
+            OutputFormat.Xiso, new Progress<BatchOperationProgress>(), CloudRetrySkip, CancellationToken.None);
+
+        Assert.Equal("game.1.iso", Assert.Single(convertedInputs));
+        Assert.Equal("split-game.iso", Assert.Single(outputNames));
+        Assert.False(File.Exists(archivePath));
+    }
+
+    [Fact]
     public async Task ConvertFilesAsyncSingleIsoArchiveUsesArchiveNameForOutput()
     {
         var archivePath = CreateTempFile("Outlaw Volleyball (Europe) (Beta).zip", "archive data");
