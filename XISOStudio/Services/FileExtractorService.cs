@@ -674,8 +674,8 @@ public class FileExtractorService : IFileExtractor
     }
 
     /// <summary>
-    /// Extracts an archive into the specified folder, skipping unsafe or additional ISO entries
-    /// and falling back to the 7-Zip CLI when SharpCompress cannot handle the compression method.
+    /// Extracts an archive into the specified folder, skipping unsafe entries and falling back
+    /// to the 7-Zip CLI when SharpCompress cannot handle the compression method.
     /// </summary>
     /// <param name="archivePath">Path of the archive to extract.</param>
     /// <param name="extractionPath">Folder that receives the extracted files.</param>
@@ -688,8 +688,8 @@ public class FileExtractorService : IFileExtractor
         _logger.Information("Starting extraction: {ArchiveFileName}", archiveFileName);
         _logger.Information("Extraction target: {ExtractionPath}", extractionPath);
 
-        // Entries the extractor deliberately leaves on disk (additional ISOs, unsafe paths).
-        // The caller uses this to decide whether the source archive can be deleted safely.
+        // Unsafe entries the extractor deliberately does not write to disk. The caller uses
+        // this to decide whether the source archive can be deleted safely.
         var skippedEntries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         try
@@ -739,8 +739,6 @@ public class FileExtractorService : IFileExtractor
 
                         _logger.Information("Extracting files from {ArchiveFileName}...", archiveFileName);
 
-                        var isoExtracted = false;
-
                         // Manually extract files to prevent "Zip Slip" (absolute paths or path traversal in archives)
                         foreach (var entry in entries)
                         {
@@ -757,22 +755,6 @@ public class FileExtractorService : IFileExtractor
                                     entryPath);
                                 skippedEntries.Add(entryPath);
                                 continue;
-                            }
-
-                            // Check for multiple ISOs
-                            if (entryPath != null && Path.GetExtension(entryPath)
-                                    .Equals(".iso", StringComparison.OrdinalIgnoreCase))
-                            {
-                                if (isoExtracted)
-                                {
-                                    _logger.Information(
-                                        "Skipping additional ISO: {EntryPath} (Only the first ISO is processed per archive).",
-                                        entryPath);
-                                    skippedEntries.Add(entryPath);
-                                    continue;
-                                }
-
-                                isoExtracted = true;
                             }
 
                             if (entryPath != null)

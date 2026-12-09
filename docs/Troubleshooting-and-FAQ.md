@@ -234,6 +234,21 @@ each batch (pre-operation cleanup).
 - On older versions, wait ~30 seconds on first launch; subsequent launches are fast while the disk
   remains spun up.
 
+### Pre-operation cleanup takes a long time / the log pauses before a batch starts
+
+The log lines `Performing pre-operation cleanup of temporary folders...` and
+`Temporary folder scan finished in ...` show how long the startup/pre-operation scan took and how
+many orphaned work folders it found or removed.
+
+- **Unreachable mapped network drives:** older builds asked every drive whether it was ready before
+  checking its type. A mapped drive whose server is offline can take 20–60 seconds to answer, even
+  though network drives are never scanned. Newer builds check the drive type first and skip
+  network/removable drives without probing them. If the pause persists, disconnect stale mapped
+  drives or update to the latest build.
+- **Actual orphans:** when the scan reports one or more folders found, the pause is the deletion of
+  temp data left by an interrupted conversion or explorer extraction. That is expected; the archive
+  conversion itself is unaffected.
+
 ### The drive reported a hardware I/O error
 
 **Message pattern:** *"The drive reported a hardware I/O error ..."*, an `I/O device error`

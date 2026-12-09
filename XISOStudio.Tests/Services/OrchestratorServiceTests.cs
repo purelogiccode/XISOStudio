@@ -393,7 +393,7 @@ public class OrchestratorServiceTests : IDisposable
             {
                 Directory.CreateDirectory(extractionPath);
                 File.WriteAllText(Path.Combine(extractionPath, "disc1.iso"), "iso data");
-                // The built-in extractor leaves additional ISOs in the archive on purpose.
+                // An entry the extractor could not write (for example an unsafe path).
                 return new ArchiveExtractionResult(true, ["disc2.iso"]);
             });
         var orchestrator = CreateOrchestrator(extractor, FileProcessingStatus.Converted);
@@ -506,6 +506,111 @@ public class OrchestratorServiceTests : IDisposable
         await RunConvertAsync(orchestrator, true);
 
         Assert.False(File.Exists(archivePath));
+    }
+
+    #endregion
+
+    #region Archive Conversion Tests
+
+    [Fact]
+    public async Task ConvertAsyncConvertsEveryIsoInAnArchive()
+    {
+        var archivePath = CreateTempFile("collection.zip", "archive data");
+        var extractor = CreateExtractor((200L, 2), path =>
+        {
+            Directory.CreateDirectory(path);
+            File.WriteAllText(Path.Combine(path, "disc1.iso"), "iso data");
+            File.WriteAllText(Path.Combine(path, "disc2.iso"), "iso data");
+        }, new ArchiveExtractionResult(true, []));
+        var convertedInputs = new List<string>();
+        var outputNames = new List<string>();
+        var xisoSharp = new Mock<IXisoSharpService>();
+        xisoSharp.Setup(static s => s.ConvertIsoAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
+                It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string input, string _, string outputName, OutputFormat _, bool _, bool _,
+                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+            {
+                convertedInputs.Add(Path.GetFileName(input));
+                outputNames.Add(outputName);
+                return FileProcessingStatus.Converted;
+            });
+        var progress = new CollectingProgress();
+        var orchestrator = CreateOrchestrator(extractor, FileProcessingStatus.Converted, xisoSharp: xisoSharp);
+
+        await orchestrator.ConvertFilesAsync([archivePath], Path.Combine(_tempDir, "out"), true, false, false,
+            OutputFormat.Xiso, progress, CloudRetrySkip, CancellationToken.None);
+
+        Assert.Equal(2, convertedInputs.Count);
+        Assert.Contains(convertedInputs, name => name.Equals("disc1.iso", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(convertedInputs, name => name.Equals("disc2.iso", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(2, outputNames.Count);
+        Assert.Contains(outputNames, name => name.Equals("disc1.iso", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(outputNames, name => name.Equals("disc2.iso", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(progress.Reports, p => p.SuccessCount == 1);
+        Assert.False(File.Exists(archivePath));
+    }
+
+    [Fact]
+    public async Task ConvertAsyncSameNamedIsosInAnArchiveGetDistinctOutputNames()
+    {
+        var archivePath = CreateTempFile("same-names.zip", "archive data");
+        var extractor = CreateExtractor((200L, 2), path =>
+        {
+            Directory.CreateDirectory(Path.Combine(path, "Disc 1"));
+            Directory.CreateDirectory(Path.Combine(path, "Disc 2"));
+            File.WriteAllText(Path.Combine(path, "Disc 1", "game.iso"), "iso data");
+            File.WriteAllText(Path.Combine(path, "Disc 2", "game.iso"), "iso data");
+        }, new ArchiveExtractionResult(true, []));
+        var outputNames = new List<string>();
+        var xisoSharp = new Mock<IXisoSharpService>();
+        xisoSharp.Setup(static s => s.ConvertIsoAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
+                It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, string _, string outputName, OutputFormat _, bool _, bool _,
+                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+            {
+                outputNames.Add(outputName);
+                return FileProcessingStatus.Converted;
+            });
+        var orchestrator = CreateOrchestrator(extractor, FileProcessingStatus.Converted, xisoSharp: xisoSharp);
+
+        await orchestrator.ConvertFilesAsync([archivePath], Path.Combine(_tempDir, "out"), true, false, false,
+            OutputFormat.Xiso, new Progress<BatchOperationProgress>(), CloudRetrySkip, CancellationToken.None);
+
+        Assert.Equal(2, outputNames.Count);
+        Assert.Equal(2, outputNames.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Contains(outputNames, name => name.Equals("game.iso", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(outputNames, name => name.Equals("game (2).iso", StringComparison.OrdinalIgnoreCase));
+        Assert.False(File.Exists(archivePath));
+    }
+
+    [Fact]
+    public async Task ConvertFilesAsyncSingleIsoArchiveUsesArchiveNameForOutput()
+    {
+        var archivePath = CreateTempFile("Outlaw Volleyball (Europe) (Beta).zip", "archive data");
+        var extractor = CreateExtractor((100L, 1), path =>
+        {
+            Directory.CreateDirectory(path);
+            File.WriteAllText(Path.Combine(path, "dnl-ovp.iso"), "iso data");
+        }, new ArchiveExtractionResult(true, []));
+        string? capturedOutputName = null;
+        var chdService = new Mock<IChdService>();
+        chdService.Setup(static s => s.ConvertIsoToChdAsync(It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>(),
+                It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, string _, string outputName, bool _, bool _,
+                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+            {
+                capturedOutputName = outputName;
+                return FileProcessingStatus.Converted;
+            });
+        var orchestrator = CreateOrchestrator(extractor, FileProcessingStatus.Converted, chdService: chdService);
+
+        await orchestrator.ConvertFilesAsync([archivePath], Path.Combine(_tempDir, "out"), false, false, false,
+            OutputFormat.Chd, new Progress<BatchOperationProgress>(), CloudRetrySkip, CancellationToken.None);
+
+        Assert.Equal("Outlaw Volleyball (Europe) (Beta).chd", capturedOutputName);
     }
 
     #endregion

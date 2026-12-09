@@ -4,8 +4,8 @@ namespace XISOStudio.Models;
 ///     Outcome of extracting an archive. <see cref="Success" /> is <c>true</c> when the
 ///     extraction completed without a fatal error, even if every entry was skipped or the
 ///     archive held no extractable entries. <see cref="SkippedEntries" /> lists entries the
-///     extractor deliberately did not write to disk (for example additional ISO images or
-///     unsafe paths); the caller must not delete the source archive when any entry was skipped.
+///     extractor deliberately did not write to disk (for example entries with unsafe paths);
+///     the caller must not delete the source archive when any entry was skipped.
 /// </summary>
 public sealed record ArchiveExtractionResult(bool Success, IReadOnlyList<string> SkippedEntries)
 {

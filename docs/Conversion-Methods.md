@@ -88,7 +88,7 @@ removes the source image (including every part of a split set) only after a succ
 `.zip`, `.7z`, and `.rar` archives are processed transparently:
 
 1. The archive is extracted to a temporary folder (SharpCompress is used first; the bundled 7-Zip CLI handles complex `.7z` archives).
-2. The first ISO/XISO/IMG inside is converted to the selected output format with XISOSharp/CHDSharp; additional images, non-image entries, and unsafe entries are reported as skipped.
+2. Every ISO/XISO/IMG inside is converted to the selected output format with XISOSharp/CHDSharp, so multi-disc archives produce one output per disc. A single-image archive is named after the archive instead of the internal image name; non-ISO images and unsafe entries are reported as skipped.
 3. Temporary files are cleaned up.
 
 Encrypted or password-protected archives are detected up front and skipped with a clear message.

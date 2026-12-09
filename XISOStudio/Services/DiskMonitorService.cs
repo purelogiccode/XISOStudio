@@ -335,11 +335,11 @@ public class DiskMonitorService : IDiskMonitorService, IDisposable
                 // unreadable mid-scan); skip that drive instead of losing the whole search.
                 try
                 {
-                    if (!drive.IsReady)
-                        continue;
-
                     // Windows: only fixed local drives are eligible. Unix: DriveType is not
                     // meaningful, so accept anything that is not removable or networked.
+                    // Check the type before IsReady: IsReady performs I/O and can block for
+                    // tens of seconds on a disconnected network or optical drive that would
+                    // be rejected anyway.
                     if (OperatingSystem.IsWindows())
                     {
                         if (drive.DriveType != DriveType.Fixed)
@@ -349,6 +349,9 @@ public class DiskMonitorService : IDiskMonitorService, IDisposable
                     {
                         continue;
                     }
+
+                    if (!drive.IsReady)
+                        continue;
 
                     var root = drive.Name.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                     if (excludedRoot != null && root.Equals(excludedRoot, StringComparison.OrdinalIgnoreCase))

@@ -8,8 +8,7 @@ namespace XISOStudio.Interfaces;
 public interface IFileExtractor
 {
     /// <summary>
-    /// Extracts an archive into <paramref name="extractionPath" />, skipping unsafe paths and
-    /// additional ISO entries.
+    /// Extracts an archive into <paramref name="extractionPath" />, skipping unsafe paths.
     /// </summary>
     /// <param name="archivePath">Full path to the archive to extract.</param>
     /// <param name="extractionPath">Directory the archive contents are written to.</param>

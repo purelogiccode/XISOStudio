@@ -180,6 +180,7 @@ public class App : Application
                 // Startup cleanup is best-effort and must never delay the window: probing
                 // idle drives can block for many seconds, so run it after the window is
                 // visible and off the UI thread.
+                Log.Information("Startup cleanup: checking for leftover temporary folders in the background...");
                 _ = Task.Run(async () =>
                 {
                     try

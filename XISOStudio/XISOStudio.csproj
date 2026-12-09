@@ -69,12 +69,12 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Meziantou.Analyzer" Version="3.0.344">
+        <PackageReference Include="Meziantou.Analyzer" Version="3.0.346">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
-        <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0" />
-        <PackageReference Include="Microsoft.Extensions.Http" Version="11.0.0" />
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Http" Version="11.0.1" />
         <PackageReference Include="Serilog" Version="4.4.2" />
         <PackageReference Include="Serilog.Sinks.File" Version="8.0.0" />
         <PackageReference Include="Roslynator.Analyzers" Version="5.0.1">
@@ -91,7 +91,7 @@
         <PackageReference Include="Avalonia.Controls.DataGrid" Version="12.1.2" />
         <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
         <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
-        <PackageReference Include="System.Diagnostics.PerformanceCounter" Version="11.0.0" />
+        <PackageReference Include="System.Diagnostics.PerformanceCounter" Version="11.0.1" />
     </ItemGroup>
 
     <ItemGroup>

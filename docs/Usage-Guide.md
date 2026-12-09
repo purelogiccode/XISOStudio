@@ -74,7 +74,7 @@ See the [Conversion Methods](Conversion-Methods.md) page for details.
 The orchestrator decides per input file:
 
 1. **`.iso`** — converted with the XISOSharp engine (or CHDSharp for CHD) into the selected output format (`.iso`, `.zar`, `.cso`, or `.chd`).
-2. **`.zip` / `.7z` / `.rar`** — extracted to a temporary folder (with automatic drive fallback if the temp drive is short on space), the first ISO inside is converted, then temporaries are cleaned up. Entries that are skipped (additional ISOs, non-ISO images, unsafe paths) are reported in the log.
+2. **`.zip` / `.7z` / `.rar`** — extracted to a temporary folder (with automatic drive fallback if the temp drive is short on space), and **every ISO inside is converted**, then temporaries are cleaned up. A single-image archive names its output after the archive rather than the (often cryptic) internal image name; multi-image archives keep the entry names so each disc stays distinct. Entries that are skipped (non-ISO images, unsafe paths) are reported in the log.
    - Password-protected/encrypted archives are detected and **skipped with a clear message** instead of a cryptic failure.
    - With **Delete Originals** enabled, an archive is kept whenever an entry was skipped or an image was not converted.
 3. At the end, a **summary** is logged (files processed, succeeded, failed, skipped) and the operation is finalized.

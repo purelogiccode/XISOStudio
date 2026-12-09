@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Avalonia.Controls;
@@ -76,11 +77,13 @@ public partial class MainWindow
     /// <param name="token">Batch cancellation token; Cancel or Exit during the scan stops the cleanup.</param>
     private async Task PreOperationCleanupAsync(CancellationToken token)
     {
+        var stopwatch = Stopwatch.StartNew();
         try
         {
             _logger.Information("Performing pre-operation cleanup of temporary folders...");
             await TempFolderCleanupHelper.CleanupTempFoldersAsync(_logger, token);
-            _logger.Information("Pre-operation cleanup completed.");
+            _logger.Information("Pre-operation cleanup completed in {ElapsedSeconds:0.0}s.",
+                stopwatch.Elapsed.TotalSeconds);
         }
         catch (OperationCanceledException)
         {

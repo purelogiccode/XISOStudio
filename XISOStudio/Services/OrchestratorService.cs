@@ -313,7 +313,7 @@ public class OrchestratorService : IOrchestratorService
                         case ".iso" or ".xiso" or ".img":
                             var isoStatus = await ConvertFileInternalAsync(entryPath, outputFolder, deleteOriginals,
                                 context.GlobalFileIndex++, context, skipSystemUpdate, checkIntegrity, outputFormat,
-                                progress, onCloudRetryRequired, token);
+                                null, progress, onCloudRetryRequired, token);
                             ReportStatus(isoStatus, entryPath, progress);
                             break;
 
@@ -550,6 +550,7 @@ public class OrchestratorService : IOrchestratorService
                 var extractedFiles = Directory.GetFiles(tempDir, "*.*", SearchOption.AllDirectories);
                 var isoFiles = extractedFiles.Where(SupportedFiles.IsIso).ToList();
                 isoFileCount = isoFiles.Count;
+                var archiveBaseName = Path.GetFileNameWithoutExtension(archivePath);
 
                 // Images that are not plain ISOs (CSO/ZAR/CHD, including the continuation
                 // parts of a split CISO set) are extracted but never converted, so they
@@ -562,8 +563,18 @@ public class OrchestratorService : IOrchestratorService
                 foreach (var file in isoFiles)
                 {
                     token.ThrowIfCancellationRequested();
+
+                    // Name a single-image output after the archive: game dumps often use short
+                    // internal file names (for example "dnl-ovp.iso"), but the archive is the
+                    // name the user sees and searches for. Multi-image archives keep the entry
+                    // names so each disc remains distinguishable in the output folder.
+                    var outputBaseName = isoFiles.Count == 1 && archiveBaseName.Length > 0
+                        ? archiveBaseName
+                        : Path.GetFileNameWithoutExtension(file);
+
                     var status = await ConvertFileInternalAsync(file, outputFolder, false, context.GlobalFileIndex++,
-                        context, skipUpdate, checkIntegrity, outputFormat, progress, cloudRetry, token);
+                        context, skipUpdate, checkIntegrity, outputFormat, outputBaseName, progress, cloudRetry,
+                        token);
 
                     switch (status)
                     {
@@ -650,9 +661,9 @@ public class OrchestratorService : IOrchestratorService
         else progress.Report(new BatchOperationProgress { SkippedCount = 1 });
 
         // Only remove the archive when every entry was extracted and every extracted image
-        // was converted. Skipped entries (additional ISOs, unsafe paths), skipped images
-        // (already optimized) and unconverted images (CSO/CHD/ZAR) all mean the archive
-        // still holds the only copy of that content.
+        // was converted. Skipped entries (unsafe paths), skipped images (already optimized)
+        // and unconverted images (CSO/CHD/ZAR) all mean the archive still holds the only
+        // copy of that content.
         var everyEntryExtracted = skippedEntries.Count == 0;
         var everyImageConverted = convertedCount == isoFileCount && skippedCount == 0 &&
                                   unprocessedImages.Count == 0;
@@ -742,13 +753,17 @@ public class OrchestratorService : IOrchestratorService
     /// <param name="skipSystemUpdate">Whether to remove the $SystemUpdate folder from the output image.</param>
     /// <param name="checkIntegrity">Whether to validate the image structure during conversion.</param>
     /// <param name="outputFormat">The format to convert to.</param>
+    /// <param name="outputBaseName">
+    /// Base name (without extension) for the output file, or <c>null</c> to derive it from the
+    /// source file name. Images extracted from a single-image archive pass the archive name.
+    /// </param>
     /// <param name="progress">Receives progress updates for the file.</param>
     /// <param name="onCloudRetryRequired">Callback invoked when a cloud file cannot be read and a retry decision is needed.</param>
     /// <param name="token">Token used to cancel the conversion.</param>
     /// <returns>The outcome of the conversion.</returns>
     private async Task<FileProcessingStatus> ConvertFileInternalAsync(string inputFile, string outputFolder,
         bool deleteOriginal, int fileIndex, ProcessingContext context, bool skipSystemUpdate, bool checkIntegrity,
-        OutputFormat outputFormat, IProgress<BatchOperationProgress> progress,
+        OutputFormat outputFormat, string? outputBaseName, IProgress<BatchOperationProgress> progress,
         Func<string, Task<CloudRetryResult>> onCloudRetryRequired, CancellationToken token)
     {
         var originalFileName = Path.GetFileName(inputFile);
@@ -854,7 +869,7 @@ public class OrchestratorService : IOrchestratorService
             // Two inputs can share a base name (e.g. Disc1/game.iso and Disc2/game.iso); reserve
             // a unique output path so the second conversion cannot destroy the first result.
             var destinationPath = context.ReserveOutputPath(outputFolder,
-                Path.GetFileNameWithoutExtension(originalFileName), outputExtension);
+                outputBaseName ?? Path.GetFileNameWithoutExtension(originalFileName), outputExtension);
             var outputFileName = Path.GetFileName(destinationPath);
 
             // Never delete the source file: converting a file onto itself would destroy it

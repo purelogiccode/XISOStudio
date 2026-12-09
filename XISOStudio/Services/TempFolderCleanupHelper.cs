@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Serilog;
 
 namespace XISOStudio.Services;
@@ -163,68 +164,56 @@ public static class TempFolderCleanupHelper
     /// </summary>
     /// <param name="logger">Logger that receives cleanup progress and failures.</param>
     /// <param name="cancellationToken">Cancellation token for the cleanup.</param>
-    public static async Task CleanupTempFoldersAsync(ILogger logger,
+    public static Task CleanupTempFoldersAsync(ILogger logger,
         CancellationToken cancellationToken = default)
     {
+        return CleanupTempFoldersCoreAsync(logger, explicitRoots: null, cancellationToken);
+    }
+
+    /// <summary>
+    /// Cleans up orphaned work folders under an explicit set of roots. Used by tests and by
+    /// callers that already resolved the locations to scan.
+    /// </summary>
+    /// <param name="logger">Logger that receives cleanup progress and failures.</param>
+    /// <param name="rootsToScan">Root folders scanned for stale GUID-named work directories.</param>
+    /// <param name="cancellationToken">Cancellation token for the cleanup.</param>
+    internal static Task CleanupTempFoldersAsync(ILogger logger, IReadOnlyCollection<string> rootsToScan,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(rootsToScan);
+        return CleanupTempFoldersCoreAsync(logger, rootsToScan, cancellationToken);
+    }
+
+    /// <summary>
+    /// Performs the temporary-folder scan and deletion, logging user-visible progress so a
+    /// long-running scan never looks like a frozen application.
+    /// </summary>
+    /// <param name="logger">Logger that receives cleanup progress and failures.</param>
+    /// <param name="explicitRoots">Roots to scan, or <c>null</c> to discover the fixed drives.</param>
+    /// <param name="cancellationToken">Cancellation token for the cleanup.</param>
+    private static async Task CleanupTempFoldersCoreAsync(ILogger logger,
+        IReadOnlyCollection<string>? explicitRoots, CancellationToken cancellationToken)
+    {
+        var stopwatch = Stopwatch.StartNew();
+
         try
         {
-            // Enumerating drives and directories can block for many seconds on idle or spinning
-            // drives (DriveInfo.IsReady waits for the disk to respond), so always do it on a
-            // background thread — callers may be on the UI thread.
+            logger.Information("Scanning for leftover temporary folders...");
+
             var directoriesToClean = await Task.Run(() =>
             {
-                var rootsToScan = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                try
-                {
-                    rootsToScan.Add(Path.GetTempPath());
-                }
-                catch (Exception ex)
-                {
-                    logger.Debug(ex, "Could not resolve the system temp path for cleanup");
-                }
-
-                try
-                {
-                    // PathHelper falls back to this folder when the system temp filesystem
-                    // is full, so orphaned work folders can live there too. Only scan it
-                    // when it exists: a missing root would otherwise log a warning and be
-                    // auto-reported by the bug-report sink.
-                    var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                    if (!string.IsNullOrEmpty(localAppData))
-                    {
-                        var fallbackRoot = Path.Combine(localAppData, "XISOStudio");
-                        if (Directory.Exists(fallbackRoot))
-                            rootsToScan.Add(fallbackRoot);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    logger.Debug(ex, "Could not resolve the per-user temp fallback for cleanup");
-                }
-
-                try
-                {
-                    foreach (var drive in DriveInfo.GetDrives())
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-
-                        if (drive is { IsReady: true, DriveType: DriveType.Fixed })
-                            rootsToScan.Add(drive.Name);
-                    }
-                }
-                catch (OperationCanceledException)
-                {
-                    logger.Debug("Drive enumeration for temp folder cleanup was canceled");
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    // Ignore drive enumeration errors
-                    logger.Debug(ex, "Could not enumerate drives for temp folder cleanup");
-                }
+                // Enumerating drives and directories can block for many seconds on idle or
+                // spinning drives, so always do it on a background thread — callers may be
+                // on the UI thread.
+                var rootsToScan = explicitRoots ?? CollectRootsToScan(logger, cancellationToken);
+                logger.Debug("Temporary folder scan roots: {Roots}", string.Join(", ", rootsToScan));
 
                 return FindOrphanedWorkDirectories(rootsToScan, DateTime.UtcNow, logger);
             }, cancellationToken);
+
+            logger.Information(
+                "Temporary folder scan finished in {ElapsedSeconds:0.0}s: {FolderCount} orphaned folder(s) found.",
+                stopwatch.Elapsed.TotalSeconds, directoriesToClean.Count);
 
             foreach (var dir in directoriesToClean)
             {
@@ -232,6 +221,11 @@ public static class TempFolderCleanupHelper
                 logger.Information("Cleaning up orphaned temp folder: {TempFolder}", Path.GetFileName(dir));
                 await TryDeleteDirectoryWithRetryAsync(dir, 3, 1000, logger, CancellationToken.None);
             }
+
+            var removedCount = directoriesToClean.Count(static dir => !Directory.Exists(dir));
+            logger.Information(
+                "Temporary folder cleanup finished in {ElapsedSeconds:0.0}s ({RemovedCount} folder(s) removed).",
+                stopwatch.Elapsed.TotalSeconds, removedCount);
         }
         catch (OperationCanceledException)
         {
@@ -242,5 +236,86 @@ public static class TempFolderCleanupHelper
         {
             logger.Warning(ex, "Error cleaning up temporary folders");
         }
+    }
+
+    /// <summary>
+    /// Resolves the roots scanned for orphaned work folders: the system temp path, the
+    /// per-user fallback folder, and the root of every ready fixed drive.
+    /// </summary>
+    /// <param name="logger">Logger that receives scan diagnostics.</param>
+    /// <param name="cancellationToken">Cancellation token for the drive enumeration.</param>
+    /// <returns>The roots that may contain orphaned work directories.</returns>
+    private static IReadOnlyCollection<string> CollectRootsToScan(ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        var rootsToScan = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            rootsToScan.Add(Path.GetTempPath());
+        }
+        catch (Exception ex)
+        {
+            logger.Debug(ex, "Could not resolve the system temp path for cleanup");
+        }
+
+        try
+        {
+            // PathHelper falls back to this folder when the system temp filesystem
+            // is full, so orphaned work folders can live there too. Only scan it
+            // when it exists: a missing root would otherwise log a warning and be
+            // auto-reported by the bug-report sink.
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrEmpty(localAppData))
+            {
+                var fallbackRoot = Path.Combine(localAppData, "XISOStudio");
+                if (Directory.Exists(fallbackRoot))
+                    rootsToScan.Add(fallbackRoot);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.Debug(ex, "Could not resolve the per-user temp fallback for cleanup");
+        }
+
+        try
+        {
+            foreach (var drive in DriveInfo.GetDrives())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                try
+                {
+                    // DriveType is a cheap query, while IsReady performs I/O and can block
+                    // for tens of seconds on a disconnected network or optical drive.
+                    // Checking the type first keeps such drives from stalling the scan even
+                    // though they are never eligible.
+                    if (drive.DriveType != DriveType.Fixed)
+                    {
+                        logger.Debug("Skipping {Drive} ({DriveType}) during temporary folder cleanup",
+                            drive.Name, drive.DriveType);
+                        continue;
+                    }
+
+                    if (drive.IsReady)
+                        rootsToScan.Add(drive.Name);
+                }
+                catch (Exception ex)
+                {
+                    logger.Debug(ex, "Could not inspect drive for temporary folder cleanup");
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            logger.Debug("Drive enumeration for temp folder cleanup was canceled");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Ignore drive enumeration errors
+            logger.Debug(ex, "Could not enumerate drives for temp folder cleanup");
+        }
+
+        return rootsToScan;
     }
 }

@@ -651,5 +651,49 @@ public class TempFolderCleanupHelperTests : IDisposable
         Assert.True(logger.HasMessage(LogEventLevel.Debug, "Temp folder cleanup was canceled"));
     }
 
+    [Fact]
+    public async Task CleanupTempFoldersAsyncExplicitRootsDeletesStaleWorkFolderAndLogsProgress()
+    {
+        var root = CreateTempRoot();
+        var workDirectory = CreateWorkDirectory(root, "XISOStudio_Extract", DateTime.UtcNow.AddHours(-7));
+        var logger = new TestLogger();
+
+        await TempFolderCleanupHelper.CleanupTempFoldersAsync(logger.Logger, [root], CancellationToken.None);
+
+        Assert.False(Directory.Exists(workDirectory));
+        Assert.True(logger.HasMessage(LogEventLevel.Information, "Scanning for leftover temporary folders"));
+        Assert.True(logger.HasMessage(LogEventLevel.Information, "1 orphaned folder(s) found"));
+        Assert.True(logger.HasMessage(LogEventLevel.Information, "1 folder(s) removed"));
+        Assert.True(logger.HasMessage(LogEventLevel.Information, "Successfully deleted"));
+        Assert.DoesNotContain(logger.Events, e => e.Level >= LogEventLevel.Warning);
+    }
+
+    [Fact]
+    public async Task CleanupTempFoldersAsyncExplicitRootsKeepsFreshWorkFolderAndLogsNoOrphans()
+    {
+        var root = CreateTempRoot();
+        var workDirectory = CreateWorkDirectory(root, "XISOStudio_Extract", DateTime.UtcNow.AddMinutes(-5));
+        var logger = new TestLogger();
+
+        await TempFolderCleanupHelper.CleanupTempFoldersAsync(logger.Logger, [root], CancellationToken.None);
+
+        Assert.True(Directory.Exists(workDirectory));
+        Assert.True(logger.HasMessage(LogEventLevel.Information, "0 orphaned folder(s) found"));
+        Assert.True(logger.HasMessage(LogEventLevel.Information, "0 folder(s) removed"));
+        Assert.DoesNotContain(logger.Events, e => e.Level >= LogEventLevel.Warning);
+    }
+
+    [Fact]
+    public async Task CleanupTempFoldersAsyncExplicitEmptyRootsReportsEmptyScan()
+    {
+        var logger = new TestLogger();
+
+        await TempFolderCleanupHelper.CleanupTempFoldersAsync(logger.Logger, [], CancellationToken.None);
+
+        Assert.True(logger.HasMessage(LogEventLevel.Information, "0 orphaned folder(s) found"));
+        Assert.True(logger.HasMessage(LogEventLevel.Information, "0 folder(s) removed"));
+        Assert.DoesNotContain(logger.Events, e => e.Level >= LogEventLevel.Warning);
+    }
+
     #endregion
 }

@@ -836,7 +836,7 @@ public class FileExtractorServiceTests : IDisposable
     #region ExtractArchiveAsync - ISO Selection Tests
 
     [Fact]
-    public async Task ExtractArchiveAsyncExtractsFirstIsoAndSkipsAdditionalIsos()
+    public async Task ExtractArchiveAsyncExtractsEveryIsoInTheArchive()
     {
         var zipPath = CreateTestZipOrdered("multi-iso.zip",
             ("disc1.iso", "first iso"),
@@ -848,10 +848,10 @@ public class FileExtractorServiceTests : IDisposable
         var result = await service.ExtractArchiveAsync(zipPath, outDir, CancellationToken.None);
 
         Assert.True(result.Success);
-        Assert.True(File.Exists(Path.Combine(outDir, "disc1.iso")));
-        Assert.False(File.Exists(Path.Combine(outDir, "disc2.iso")));
-        Assert.True(File.Exists(Path.Combine(outDir, "readme.txt")));
-        Assert.Contains("disc2.iso", result.SkippedEntries, StringComparer.OrdinalIgnoreCase);
+        Assert.Empty(result.SkippedEntries);
+        Assert.Equal("first iso", await File.ReadAllTextAsync(Path.Combine(outDir, "disc1.iso")));
+        Assert.Equal("second iso", await File.ReadAllTextAsync(Path.Combine(outDir, "disc2.iso")));
+        Assert.Equal("notes", await File.ReadAllTextAsync(Path.Combine(outDir, "readme.txt")));
     }
 
     [Theory]
@@ -868,9 +868,9 @@ public class FileExtractorServiceTests : IDisposable
         var result = await service.ExtractArchiveAsync(zipPath, outDir, CancellationToken.None);
 
         Assert.True(result.Success);
+        Assert.Empty(result.SkippedEntries);
         Assert.True(File.Exists(Path.Combine(outDir, firstName)));
-        Assert.False(File.Exists(Path.Combine(outDir, secondName)));
-        Assert.Contains(secondName, result.SkippedEntries, StringComparer.OrdinalIgnoreCase);
+        Assert.True(File.Exists(Path.Combine(outDir, secondName)));
     }
 
     [Fact]
@@ -908,7 +908,7 @@ public class FileExtractorServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ExtractArchiveAsyncIsoInSubdirectoryIsSelected()
+    public async Task ExtractArchiveAsyncIsosInSubdirectoriesAreExtracted()
     {
         var zipPath = CreateTestZipOrdered("sub-iso.zip",
             ("discs/disc1.iso", "first iso"),
@@ -919,9 +919,9 @@ public class FileExtractorServiceTests : IDisposable
         var result = await service.ExtractArchiveAsync(zipPath, outDir, CancellationToken.None);
 
         Assert.True(result.Success);
+        Assert.Empty(result.SkippedEntries);
         Assert.True(File.Exists(Path.Combine(outDir, "discs", "disc1.iso")));
-        Assert.False(File.Exists(Path.Combine(outDir, "discs", "disc2.iso")));
-        Assert.Contains("discs/disc2.iso", result.SkippedEntries, StringComparer.OrdinalIgnoreCase);
+        Assert.True(File.Exists(Path.Combine(outDir, "discs", "disc2.iso")));
     }
 
     #endregion
@@ -986,7 +986,7 @@ public class FileExtractorServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ExtractArchiveAsyncReportsUnsafeEntriesAlongsideIsoSkips()
+    public async Task ExtractArchiveAsyncReportsUnsafeEntriesAlongsideIsoEntries()
     {
         var zipPath = CreateTestZipOrdered("mixed-skips.zip",
             ("first.iso", "iso"),
@@ -997,9 +997,10 @@ public class FileExtractorServiceTests : IDisposable
 
         var result = await service.ExtractArchiveAsync(zipPath, outDir, CancellationToken.None);
 
-        Assert.Equal(2, result.SkippedEntries.Count);
-        Assert.Contains("second.iso", result.SkippedEntries, StringComparer.OrdinalIgnoreCase);
+        Assert.Single(result.SkippedEntries);
         Assert.Contains("../evil.txt", result.SkippedEntries, StringComparer.OrdinalIgnoreCase);
+        Assert.True(File.Exists(Path.Combine(outDir, "first.iso")));
+        Assert.True(File.Exists(Path.Combine(outDir, "second.iso")));
     }
 
     #endregion
