@@ -13,7 +13,7 @@ Welcome to the official documentation for **XISO Studio** — a high-performance
 - **Repository:** <https://github.com/purelogiccode/XISOStudio>
 - **Website:** <https://www.purelogiccode.com>
 - **License:** GNU General Public License v3.0
-- **Current version:** 3.3.2 (December 2026) - see the [Release Notes](Release-Notes.md#332)
+- **Current version:** 3.3.3 (December 2026) - see the [Release Notes](Release-Notes.md#333)
 - **Platform:** Windows x64/ARM64, Linux x64/ARM64, and macOS Apple Silicon, .NET 11.0 Runtime
 
 ---

@@ -6,9 +6,9 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <IsPackable>false</IsPackable>
         <Company>PureLogicCode.com</Company>
-        <Version>3.3.2</Version>
-        <AssemblyVersion>3.3.2</AssemblyVersion>
-        <FileVersion>3.3.2</FileVersion>
+        <Version>3.3.3</Version>
+        <AssemblyVersion>3.3.3</AssemblyVersion>
+        <FileVersion>3.3.3</FileVersion>
         <NeutralLanguage>en</NeutralLanguage>
         <LangVersion>15</LangVersion>
     </PropertyGroup>
@@ -18,7 +18,7 @@
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
-        <PackageReference Include="Meziantou.Analyzer" Version="3.0.346">
+        <PackageReference Include="Meziantou.Analyzer" Version="3.0.354">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>

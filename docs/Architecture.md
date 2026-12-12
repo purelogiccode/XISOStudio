@@ -58,7 +58,7 @@ CSharp_XISOStudio.sln
 └── XISOStudio.Tests/         xUnit + Moq test suite
 ```
 
-The bundled 7-Zip CLI fallback (`7za.exe`/`7za_arm64.exe` on Windows, `7zz_linux_x64`/`7zz_linux_arm64` on Linux, `7zz_osx` on macOS) is copied next to the executable and invoked as an isolated child process when SharpCompress cannot open or decompress an archive. Since 3.1.1 the fallback covers every archive format (not only `.7z`), and `ArchiveErrorClassifier` recognises SharpCompress format, header, and deflate failures as user input so they are logged at Information instead of being uploaded as bug reports. A system `7z` on `PATH` is used as a further fallback. All XISO and CHD encoding/decoding is performed in-process by the `XISOSharp` and `CHDSharp` NuGet packages, and all image libraries are pure managed code with no native dependencies.
+The bundled 7-Zip CLI fallback (`7za.exe`/`7za_arm64.exe` on Windows, `7zz_linux_x64`/`7zz_linux_arm64` on Linux, `7zz_osx` on macOS) is copied next to the executable and invoked as an isolated child process when SharpCompress cannot open or decompress an archive. Since 3.1.1 the fallback covers every archive format (not only `.7z`), and `ArchiveErrorClassifier` recognises SharpCompress format, header, deflate, and LZMA parameter failures (including valid 7z archives with LZMA2 dictionaries larger than SharpCompress supports) as user input so they are logged at Information instead of being uploaded as bug reports. A system `7z` on `PATH` is used as a further fallback. All XISO and CHD encoding/decoding is performed in-process by the `XISOSharp` and `CHDSharp` NuGet packages, and all image libraries are pure managed code with no native dependencies.
 
 ## Dependency Injection
 

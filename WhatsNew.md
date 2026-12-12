@@ -2,6 +2,37 @@
 
 <!-- Keep this file focused on the newest release. Full history lives in docs/Release-Notes.md. -->
 
+## Version 3.3.3
+
+**Release date:** December 2026
+
+Version 3.3.3 is a reliability patch for archive extraction and destination
+filesystem limits. Valid `.7z` archives that use a very large LZMA2 dictionary
+now extract through the bundled 7-Zip CLI instead of failing, and the Unix
+`EFBIG` file-size limit is recognized as an environmental condition with an
+actionable message.
+
+### Highlights
+
+- **Large-dictionary 7z archives extract** - SharpCompress rejects 7z archives
+  whose LZMA/LZMA2 dictionary is larger than its decoder supports (for example
+  7-Zip's 2 GB dictionary) with an internal `InvalidParamException`. That
+  condition is now classified as a valid input variant instead of an
+  application defect, and extraction automatically retries with the bundled
+  7-Zip CLI. Archives no longer fail after a partial extraction or generate a
+  bug report.
+- **Unix file-size limits are explained** - .NET maps the Unix `EFBIG` error to
+  `ArgumentOutOfRangeException` with the message *"Specified file length was
+  too large for the file system."*, which previously reached the generic error
+  path. It is now recognized as a destination filesystem limit: the partial
+  output is deleted, the event is logged at Information, and the message
+  explains that the output folder must be on a filesystem that supports large
+  files.
+- **Dependencies** - CHDSharp 1.7.4 (read-path parity fixes) and
+  Meziantou.Analyzer 3.0.354.
+- **Tests** - 1,732 passing; InspectCode reports 0 findings; the solution builds
+  with 0 warnings.
+
 ## Version 3.3.2
 
 **Release date:** December 2026

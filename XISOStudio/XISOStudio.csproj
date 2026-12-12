@@ -10,9 +10,9 @@
         <Authors>PureLogicCode</Authors>
         <Company>PureLogicCode.com</Company>
         <IsPackable>false</IsPackable>
-        <Version>3.3.2</Version>
-        <AssemblyVersion>3.3.2</AssemblyVersion>
-        <FileVersion>3.3.2</FileVersion>
+        <Version>3.3.3</Version>
+        <AssemblyVersion>3.3.3</AssemblyVersion>
+        <FileVersion>3.3.3</FileVersion>
         <NeutralLanguage>en</NeutralLanguage>
         <DebugType>embedded</DebugType>
         <DebugSymbols>true</DebugSymbols>
@@ -69,7 +69,7 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Meziantou.Analyzer" Version="3.0.346">
+        <PackageReference Include="Meziantou.Analyzer" Version="3.0.354">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
@@ -82,7 +82,7 @@
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
         <PackageReference Include="CCISharp" Version="1.1.0" />
-        <PackageReference Include="CHDSharp" Version="1.7.3" />
+        <PackageReference Include="CHDSharp" Version="1.7.4" />
         <PackageReference Include="SharpCompress" Version="0.50.12" />
         <PackageReference Include="StfsSharp" Version="1.0.0" />
         <PackageReference Include="XISOSharp" Version="2.2.0" />

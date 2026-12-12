@@ -12,6 +12,7 @@
 
 | Version | Date | Summary |
 |:---|:---|:---|
+| [3.3.3](#333) | December 2026 | Reliability patch: valid 7z archives with LZMA2 dictionaries larger than SharpCompress supports now extract through the bundled 7-Zip CLI, and Unix `EFBIG` destination limits are recognized as environmental with actionable guidance (1,732 tests passing) |
 | [3.3.2](#332) | December 2026 | Archive and cleanup patch: every ISO in multi-image archives is converted, single-image outputs use the archive name, split ISO sets are read through their first part, and disconnected network drives no longer stall temporary-folder cleanup (1,725 tests passing) |
 | [3.3.1](#331) | December 2026 | Reliability patch: damaged-installation engine errors are handled without unhandled-exception bug reports across browse/drag/open/navigate/split/join; vanished source paths no longer report failed original deletions; XISOSharp 2.2.0, ZArchiveSharp 1.5.0, Avalonia 12.2.1 and Serilog 4.4.2 (1,718 tests passing) |
 | [3.3.0](#330) | November 2026 | Distribution release: Windows x64/ARM64 ZIP + MSI, Linux x64/ARM64 AppImage + tar.gz, macOS Apple Silicon DMG; macOS Intel retired (1,717 tests passing) |
@@ -33,6 +34,37 @@
 | [2.6.0](https://github.com/purelogiccode/XISOStudio/releases/tag/release_2.6.0) | June 2026 | 7-Zip CLI fallback, multilingual network errors, disk-space handling |
 
 ---
+
+## 3.3.3
+
+*December 2026*
+
+**Archive and destination-limit reliability patch.** Valid `.7z` archives that
+use an LZMA2 dictionary larger than SharpCompress supports now extract through
+the bundled 7-Zip CLI instead of failing, and Unix `EFBIG` file-size failures
+are recognized as environmental limits with actionable guidance.
+
+### Highlights
+
+- **Large-dictionary 7z archives extract** - SharpCompress rejects a valid 7z
+  archive whose LZMA/LZMA2 dictionary exceeds its decoder range (for example a
+  2 GB dictionary) with an internal `InvalidParamException`. The classifier now
+  treats that as a supported input variant, clears the partial extraction, and
+  retries with the bundled 7-Zip CLI. These archives no longer fail or generate
+  an automatic bug report.
+- **Unix file-size limits are explained** - .NET maps Unix `EFBIG` to
+  `ArgumentOutOfRangeException` with the message *"Specified file length was too
+  large for the file system."* The condition is now recognized by
+  `PathHelper.IsFileTooLargeError`: partial output is deleted, the event stays at
+  Information, and the message explains that the destination filesystem must
+  support large files.
+- **Dependencies** - CHDSharp 1.7.4 (read-path parity fixes) and
+  Meziantou.Analyzer 3.0.354.
+
+### Tests
+
+- **1,732 tests passing**, InspectCode reports 0 findings, solution builds with
+  0 warnings.
 
 ## 3.3.2
 

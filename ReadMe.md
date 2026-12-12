@@ -24,7 +24,7 @@
 [![Powered by ZArchiveSharp](https://img.shields.io/badge/Powered%20by-ZArchiveSharp-8A2BE2.svg)](https://github.com/purelogiccode/ZArchiveSharp)
 [![Powered by SharpCompress](https://img.shields.io/badge/Powered%20by-SharpCompress-8A2BE2.svg)](https://github.com/adamhathcock/sharpcompress)
 [![Formats](https://img.shields.io/badge/formats-ISO%20%7C%20XISO%20%7C%20ZAR%20%7C%20CSO%20%7C%20CCI%20%7C%20CHD%20%7C%20GOD-orange.svg)](#supported-formats)
-[![Tests](https://img.shields.io/badge/tests-1725%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-1732%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
 [![Code analyzers](https://img.shields.io/badge/analyzers-Meziantou%20%7C%20Roslynator-blueviolet)](docs/Architecture.md)
 [![Made with C#](https://img.shields.io/badge/Made%20with-C%23-239120.svg?logo=csharp&logoColor=white)](https://dotnet.microsoft.com/languages/csharp)
 [![Nullable](https://img.shields.io/badge/nullable-enabled-blue.svg)](https://learn.microsoft.com/dotnet/csharp/nullable-references)
@@ -66,6 +66,13 @@ Whether you're managing a large collection of Xbox game backups or verifying the
 ---
 
 ## What's New
+
+### v3.3.3 - large-dictionary 7z archives and Unix size limits
+
+- **Large-dictionary `.7z` archives extract** - archives compressed with an LZMA2 dictionary larger than SharpCompress supports (for example 2 GB) are recognized as a valid input variant and handed to the bundled 7-Zip CLI automatically. They no longer fail after a partial extraction or generate bug reports.
+- **Unix file-size limits are explained** - when the destination filesystem rejects a write with `EFBIG` (*"Specified file length was too large for the file system"*), the app recognizes the environmental limit, deletes the partial output, and explains that the output needs a filesystem that supports large files.
+- **Dependencies** - CHDSharp 1.7.4 (read-path parity fixes) and Meziantou.Analyzer 3.0.354.
+- **Tests** - 1,732 tests pass, the solution builds with 0 warnings and InspectCode reports 0 findings.
 
 ### v3.3.2 - every disc in an archive, faster startup
 

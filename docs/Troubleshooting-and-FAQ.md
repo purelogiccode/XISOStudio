@@ -140,6 +140,9 @@ What the application does since **3.1.1**:
 - It retries with the bundled **7-Zip CLI for every archive format** - `.zip`, `.rar`, `.tar`, `.gz`,
   and `.7z` - after clearing any partial output from the failed attempt. Many large or unusually
   packaged Xbox images extract successfully this way even when SharpCompress cannot open them.
+- Since **3.3.3**, a valid `.7z` that uses an LZMA2 dictionary larger than SharpCompress supports
+  (for example 2 GB) is also recognized as input and extracted by the bundled 7-Zip CLI
+  automatically, instead of failing after a partial extraction or generating a bug report.
 - If both the built-in extractor and the 7-Zip CLI fail, the archive is probably corrupt or
   incomplete. It is counted as failed, the batch continues, and the original is kept when
   **Delete Originals** is enabled.
