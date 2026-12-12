@@ -18,6 +18,14 @@ internal static class ArchiveErrorClassifier
     private const string LzmaDataErrorExceptionTypeName = "SharpCompress.Compressors.LZMA.DataErrorException";
 
     /// <summary>
+    /// Full name of SharpCompress's LZMA parameter validation failure. It is raised when a
+    /// 7z archive declares an LZMA/LZMA2 dictionary larger than the decoder supports (for
+    /// example, 7-Zip archives compressed with a 2 GB or larger dictionary). The type is
+    /// internal, so it is matched by name rather than by a compile-time reference.
+    /// </summary>
+    private const string LzmaInvalidParamExceptionTypeName = "SharpCompress.Compressors.LZMA.InvalidParamException";
+
+    /// <summary>
     /// Returns <c>true</c> when the exception (or one of its inner exceptions) indicates that
     /// the archive itself cannot be read: wrong/unknown format, missing ZIP header, truncated
     /// stream, unsupported compression, or corrupt compressed data.
@@ -38,6 +46,14 @@ internal static class ArchiveErrorClassifier
         // data is corrupt or uses an unsupported variant, not that the application failed;
         // the caller retries with the 7-Zip CLI.
         if (IsLzmaDataError(exception))
+        {
+            return true;
+        }
+
+        // SharpCompress rejects LZMA/LZMA2 dictionary sizes beyond its supported range with
+        // InvalidParamException. Large-dictionary archives are valid 7-Zip files, so this is
+        // an unsupported variant of user input; the caller retries with the 7-Zip CLI.
+        if (IsLzmaInvalidParam(exception))
         {
             return true;
         }
@@ -99,5 +115,11 @@ internal static class ArchiveErrorClassifier
     private static bool IsLzmaDataError(Exception exception)
     {
         return string.Equals(exception.GetType().FullName, LzmaDataErrorExceptionTypeName, StringComparison.Ordinal);
+    }
+
+    private static bool IsLzmaInvalidParam(Exception exception)
+    {
+        return string.Equals(exception.GetType().FullName, LzmaInvalidParamExceptionTypeName,
+            StringComparison.Ordinal);
     }
 }

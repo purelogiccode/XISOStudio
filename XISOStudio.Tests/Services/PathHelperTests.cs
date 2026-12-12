@@ -218,6 +218,7 @@ public class PathHelperTests
     [InlineData("The file size exceeds the limit allowed and cannot be saved.", true)]
     [InlineData("File too large", true)]
     [InlineData("Value too large for defined data type", true)]
+    [InlineData("Specified file length was too large for the file system.", true)]
     [InlineData("file not found", false)]
     public void IsFileTooLargeErrorWithKnownPatternsReturnsExpectedResult(string message, bool expected)
     {
@@ -226,9 +227,31 @@ public class PathHelperTests
     }
 
     [Fact]
+    public void IsFileTooLargeErrorWithUnixEfbigArgumentOutOfRangeReturnsTrue()
+    {
+        // .NET maps Unix EFBIG to ArgumentOutOfRangeException("value", ...) rather
+        // than IOException; macOS reported this while writing a large ISO.
+        // ReSharper disable once NotResolvedInText
+        var ex = new ArgumentOutOfRangeException("value",
+            "Specified file length was too large for the file system.");
+
+        Assert.True(PathHelper.IsFileTooLargeError(ex));
+    }
+
+    [Fact]
     public void IsFileTooLargeErrorChecksInnerException()
     {
         var inner = new IOException("The file size exceeds the limit allowed and cannot be saved.");
+        var ex = new IOException("outer", inner);
+        Assert.True(PathHelper.IsFileTooLargeError(ex));
+    }
+
+    [Fact]
+    public void IsFileTooLargeErrorChecksWrappedArgumentOutOfRangeException()
+    {
+        // ReSharper disable once NotResolvedInText
+        var inner = new ArgumentOutOfRangeException("value",
+            "Specified file length was too large for the file system.");
         var ex = new IOException("outer", inner);
         Assert.True(PathHelper.IsFileTooLargeError(ex));
     }

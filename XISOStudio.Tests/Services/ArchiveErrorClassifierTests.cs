@@ -46,6 +46,30 @@ public class ArchiveErrorClassifierTests
     }
 
     [Fact]
+    public void LzmaInvalidParamExceptionIsArchiveInputError()
+    {
+        // Reported when a valid 7z archive declares an LZMA/LZMA2 dictionary larger
+        // than SharpCompress supports (for example, 7-Zip's maximum -md sizes).
+        Assert.True(ArchiveErrorClassifier.IsArchiveInputError(CreateLzmaInvalidParamException()));
+    }
+
+    [Fact]
+    public void WrappedLzmaInvalidParamExceptionIsArchiveInputError()
+    {
+        var exception = new IOException("failed", CreateLzmaInvalidParamException());
+
+        Assert.True(ArchiveErrorClassifier.IsArchiveInputError(exception));
+    }
+
+    [Fact]
+    public void LzmaInvalidParamExceptionIsNotCorruptArchiveData()
+    {
+        // The archive is valid; only the dictionary size is unsupported by the
+        // built-in decoder, so the message must not tell the user to re-download it.
+        Assert.False(ArchiveErrorClassifier.IsCorruptArchiveData(CreateLzmaInvalidParamException()));
+    }
+
+    [Fact]
     public void WrappedLzmaDataErrorExceptionIsArchiveInputError()
     {
         var exception = new IOException("failed", CreateLzmaDataErrorException());
@@ -155,6 +179,15 @@ public class ArchiveErrorClassifierTests
         // constructed directly; the classifier matches it by full type name.
         var type = typeof(ArchiveException).Assembly.GetType(
             "SharpCompress.Compressors.LZMA.DataErrorException", throwOnError: true)!;
+        return (Exception)Activator.CreateInstance(type)!;
+    }
+
+    private static Exception CreateLzmaInvalidParamException()
+    {
+        // SharpCompress marks its LZMA InvalidParamException as internal, so it cannot be
+        // constructed directly; the classifier matches it by full type name.
+        var type = typeof(ArchiveException).Assembly.GetType(
+            "SharpCompress.Compressors.LZMA.InvalidParamException", throwOnError: true)!;
         return (Exception)Activator.CreateInstance(type)!;
     }
 }

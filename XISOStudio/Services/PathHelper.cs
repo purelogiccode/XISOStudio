@@ -272,8 +272,9 @@ public static class PathHelper
     /// Determines whether an exception reports that the destination filesystem
     /// cannot store a file of the requested size. Windows reports
     /// <c>ERROR_FILE_TOO_LARGE</c> (223) for FAT32's 4 GB limit; Unix reports
-    /// <c>EFBIG</c>. The check walks inner exceptions and also recognizes the
-    /// common localized/raw message text.
+    /// <c>EFBIG</c>, which .NET surfaces as an <see cref="ArgumentOutOfRangeException"/>
+    /// with the "file length was too large for the file system" message. The check
+    /// walks inner exceptions and also recognizes the common localized/raw message text.
     /// </summary>
     /// <param name="exception">Exception to inspect; may be <c>null</c>.</param>
     /// <returns><c>true</c> when the destination filesystem's file-size limit was hit; otherwise <c>false</c>.</returns>
@@ -293,6 +294,8 @@ public static class PathHelper
             var message = current.Message;
             if (message.Contains("file size exceeds the limit", StringComparison.OrdinalIgnoreCase) ||
                 message.Contains("file too large", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("file length was too large", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("too large for the file system", StringComparison.OrdinalIgnoreCase) ||
                 message.Contains("value too large for defined data type", StringComparison.OrdinalIgnoreCase))
             {
                 return true;

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Formats.Tar;
 using System.IO.Compression;
@@ -1234,6 +1235,41 @@ public class FileExtractorServiceTests : IDisposable
         Assert.DoesNotContain(_logger.Events, e => e.Level >= LogEventLevel.Warning);
     }
 
+    [Fact]
+    public async Task ExtractArchiveAsyncLargeLzma2DictionarySevenZipFallsBackAndExtracts()
+    {
+        var service = CreateService();
+        var sevenZipPath = GetSevenZipPath(service);
+
+        // The fallback binary is not present in every test environment.
+        if (string.IsNullOrEmpty(sevenZipPath)) return;
+
+        var sourcePath = Path.Combine(_tempDir, "large-dictionary-payload.bin");
+        var payload = new byte[16 * 1024];
+        new Random(7).NextBytes(payload);
+        await File.WriteAllBytesAsync(sourcePath, payload);
+
+        // 7-Zip sizes the dictionary to the payload, so create a normal archive with an
+        // uncompressed header and then raise the LZMA2 dictionary property to 38 (2 GB).
+        // That is the exact shape of the archives reported in bugs 71068-71108, which
+        // SharpCompress rejects with the internal InvalidParamException.
+        var archivePath = Path.Combine(_tempDir, "large-dictionary.7z");
+        var createExitCode = await RunSevenZipAsync(sevenZipPath,
+            ["a", "-t7z", "-y", "-mhc=off", "-m0=lzma2", archivePath, sourcePath]);
+        Assert.Equal(0, createExitCode);
+        Assert.True(PatchLzma2DictionaryProperty(archivePath, 38));
+
+        var outDir = Path.Combine(_tempDir, "large_dictionary_out");
+        var result = await service.ExtractArchiveAsync(archivePath, outDir, CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal(payload, await File.ReadAllBytesAsync(Path.Combine(outDir, "large-dictionary-payload.bin")));
+        Assert.True(_logger.HasMessage(LogEventLevel.Information, "InvalidParamException"));
+        Assert.True(_logger.HasMessage(LogEventLevel.Information, "trying the 7-Zip CLI fallback"));
+        Assert.True(_logger.HasMessage(LogEventLevel.Information, "Extracting with 7-Zip CLI"));
+        Assert.DoesNotContain(_logger.Events, e => e.Level >= LogEventLevel.Warning);
+    }
+
     #endregion
 
     #region Helper Methods
@@ -1365,6 +1401,57 @@ public class FileExtractorServiceTests : IDisposable
         await process.WaitForExitAsync();
         await Task.WhenAll(stdoutTask, stderrTask);
         return process.ExitCode;
+    }
+
+    /// <summary>
+    /// Raises the single LZMA2 coder's dictionary property in an uncompressed 7z header
+    /// and recomputes both header CRCs, producing an archive that 7-Zip reads but
+    /// SharpCompress rejects with the internal InvalidParamException.
+    /// </summary>
+    private static bool PatchLzma2DictionaryProperty(string archivePath, byte property)
+    {
+        var bytes = File.ReadAllBytes(archivePath);
+        if (bytes.Length < 32) return false;
+
+        var nextOffset = BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(0x0C));
+        var nextSize = BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(0x14));
+        if (nextOffset > int.MaxValue || nextSize > int.MaxValue) return false;
+
+        var headerStart = 32 + (int)nextOffset;
+        if (headerStart < 32 || headerStart + (int)nextSize > bytes.Length) return false;
+
+        // Single-coder LZMA2 folder: kUnPackInfo, kFolder, one folder, external=0,
+        // one coder with the method ID and one property byte, method 0x21 (LZMA2).
+        ReadOnlySpan<byte> folderMarker = [0x07, 0x0B, 0x01, 0x00, 0x01, 0x21, 0x21, 0x01];
+        var header = bytes.AsSpan(headerStart, (int)nextSize);
+        var markerIndex = header.IndexOf(folderMarker);
+        if (markerIndex < 0) return false;
+
+        var propertyIndex = headerStart + markerIndex + folderMarker.Length;
+        if (propertyIndex >= bytes.Length) return false;
+        bytes[propertyIndex] = property;
+
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(0x1C),
+            ComputeCrc32(bytes.AsSpan(headerStart, (int)nextSize)));
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(0x08), ComputeCrc32(bytes.AsSpan(0x0C, 20)));
+
+        File.WriteAllBytes(archivePath, bytes);
+        return true;
+    }
+
+    private static uint ComputeCrc32(ReadOnlySpan<byte> data)
+    {
+        var crc = 0xFFFFFFFFu;
+        foreach (var value in data)
+        {
+            crc ^= value;
+            for (var bit = 0; bit < 8; bit++)
+            {
+                crc = (crc >> 1) ^ (0xEDB88320u & (uint)-(int)(crc & 1));
+            }
+        }
+
+        return ~crc;
     }
 
     #endregion

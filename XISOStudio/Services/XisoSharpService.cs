@@ -299,8 +299,8 @@ public class XisoSharpService : IXisoSharpService
             DeletePartialOutput(outIsoPath ?? outputPath);
             _logger.Information(ex,
                 "The output XISO is too large for the destination filesystem while converting '{FileName}'.\n\n" +
-                "FAT32 cannot store a single file larger than 4 GB. " +
-                "Please choose an NTFS or exFAT formatted output folder, then try again.", fileName);
+                "The destination cannot store a single file of this size (FAT32, for example, is limited to 4 GB). " +
+                "Please choose an output folder on a filesystem that supports large files, then try again.", fileName);
             return FileProcessingStatus.Failed;
         }
         catch (Exception ex) when (PathHelper.IsDiskSpaceError(ex))
