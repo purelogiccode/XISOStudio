@@ -22,6 +22,10 @@ public interface IOrchestratorService
     /// skip the file or cancel the batch.
     /// </param>
     /// <param name="token">Token used to cancel the batch.</param>
+    /// <param name="applyMediaPatch">
+    /// When <c>true</c>, applies the deterministic <c>.xbe</c> media-enable patch while
+    /// converting (extract-xiso compatible).
+    /// </param>
     Task ConvertFilesAsync(
         IReadOnlyList<string> files,
         string outputFolder,
@@ -31,7 +35,8 @@ public interface IOrchestratorService
         OutputFormat outputFormat,
         IProgress<BatchOperationProgress> progress,
         Func<string, Task<CloudRetryResult>> onCloudRetryRequired,
-        CancellationToken token);
+        CancellationToken token,
+        bool applyMediaPatch = false);
 
     /// <summary>
     /// Decompresses the specified CISO/CSO, CCI, ZAR, CHD and GOD/SVOD images back into plain

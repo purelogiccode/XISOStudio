@@ -37,12 +37,12 @@ Whether you are managing a large collection of game backups, preparing files for
 
 | Area | Capabilities |
 |---|---|
-| **Batch Conversion** | XISOSharp and CHDSharp conversion engines, XISO/ZAR/CSO/CCI/CHD output formats, ISO/XISO/IMG input (Redump full-disc images or optimized XISO files), XBLA/XBLIG STFS package input, archive input (`.zip`, `.7z`, `.rar`), optional `$SystemUpdate` removal, replace-originals mode, source-vs-output validation with per-file SHA-256 |
+| **Batch Conversion** | XISOSharp and CHDSharp conversion engines, XISO/ZAR/CSO/CCI/CHD output formats, ISO/XISO/IMG input (Redump full-disc images or optimized XISO files), XBLA/XBLIG STFS package input, archive input (`.zip`, `.7z`, `.rar`), optional `$SystemUpdate` removal, configurable extract-xiso-compatible `.xbe` media-enable patch (on by default; uncheck for byte-identical output), replace-originals mode, source-vs-output validation with per-file SHA-256 |
 | **Decompression** | CSO, CCI, ZAR, Xbox DVD CHD and GOD/SVOD back to plain ISO, with optional output audit and safe removal of the source (split sets deleted as a whole) |
 | **Integrity Testing** | Structural XDVDFS validation for ISO/XISO/IMG/CSO/CCI and the Xbox filesystem inside CHD images, ZAR archive validation, STFS/XBLA package SHA-1 hash-tree validation, optional deep scan, in-place repair (with `.old` backup) and salvage to a fresh ISO, automatic move of passed/failed files into organized subfolders |
 | **Image Explorer** | Native browsing inside ISO/XISO/IMG/CSO/CCI/ZAR/CHD/GOD-SVOD images and XBLA/XBLIG STFS packages, title metadata and container details, image/XDBF artwork, CRC-32/MD5/SHA-1/SHA-256/SHA3-256 and xdvdfs tree hashes, whole-image extraction with resume, FATX split/join, file metadata, double-click to open, drag-and-drop extraction |
 | **Monitoring** | Real-time success/fail/skip counters, per-drive read/write speed indicators (Windows), elapsed-time tracking, memory usage |
-| **Reliability** | Lossless `.xbe` preservation (media-enable patch disabled), verified automatic updates, atomic replace-originals workflow (archives are deleted only when every entry was converted), per-file error isolation, age-checked temp-folder cleanup, fallback temp drives, network path (UNC) support with retry logic, cloud-aware (OneDrive) retries, encrypted-archive detection, lease-guarded explorer and close handling |
+| **Reliability** | Configurable `.xbe` media-enable patching (extract-xiso-compatible, on by default; disable for byte-identical output and strict checksum validation), verified automatic updates, atomic replace-originals workflow (archives are deleted only when every entry was converted), per-file error isolation, age-checked temp-folder cleanup, fallback temp drives, network path (UNC) support with retry logic, cloud-aware (OneDrive) retries, encrypted-archive detection, lease-guarded explorer and close handling |
 | **Support** | In-app bug reporting and verified automatic updates (download, SHA-256 check, in-place install and restart) with release-page fallback |
 
 ---
@@ -82,7 +82,7 @@ Whether you are managing a large collection of game backups, preparing files for
 1. **Download** the package for your platform from the [Releases](https://github.com/purelogiccode/XISOStudio/releases) page: Windows ZIP or MSI, Linux AppImage or tar.gz, or the macOS DMG. The ZIP/tar.gz packages are portable; the MSI and DMG add desktop installation.
 2. **Launch** `XISOStudio.exe` on Windows or `./XISOStudio` on Linux/macOS (requires the [.NET 11.0 Runtime](https://dotnet.microsoft.com/download/dotnet/11.0)).
 3. On the **Convert** tab, select an **input folder** containing your ISO files and an **output folder** for the converted XISOs.
-4. Optionally enable **Skip $SystemUpdate** and **Check output integrity**, then click **Start Conversion** and monitor progress in real time.
+4. Optionally enable **Skip $SystemUpdate** and **Check output integrity**; **Apply XBE media-enable patch** is checked by default for extract-xiso-compatible output (uncheck it for byte-identical archival copies). Click **Start Conversion** and monitor progress in real time.
 
 ---
 

@@ -34,7 +34,7 @@ CSharp_XISOStudio.sln
 │       ├── ChdService.cs                CHD conversion via the CHDSharp library
 │       ├── ImageConversionService.cs    CSO/CCI/ZAR/CHD/GOD decompression back to plain ISO
 │       ├── ConversionValidationService.cs  Source-vs-output tree/size/SHA-256 comparison
-│       ├── XisoLibraryScope.cs          Serializes XISOSharp writes and disables .xbe media-enable patching
+│       ├── XisoLibraryScope.cs          Serializes XISOSharp writes and applies the configured .xbe media-enable patch
 │       ├── ImageHashService.cs          CRC-32/MD5/SHA-1/SHA-256/SHA3-256 and xdvdfs tree hashes
 │       ├── XisoRecoveryService.cs       In-place repair and salvage-to-ISO
 │       ├── XisoSplitService.cs          FATX split/join for plain ISO images
@@ -78,7 +78,7 @@ The bundled 7-Zip CLI fallback (`7za.exe`/`7za_arm64.exe` on Windows, `7zz_linux
 | `IXisoSharpService` | Singleton | XISO/ZAR/CSO/CCI conversion via the XISOSharp library |
 | `IChdService` | Singleton | CHD conversion via the CHDSharp library (rewrites non-optimized inputs through `IXisoSharpService`, then encodes and verifies) |
 | `IImageConversionService` | Singleton | CSO/CCI/ZAR/CHD/GOD decompression back to plain ISO (Decompress view) |
-| `IConversionValidationService` | Singleton | Compares each converted output with its source (paths, sizes, per-file SHA-256; ignores a deliberate `$SystemUpdate` removal) |
+| `IConversionValidationService` | Singleton | Compares each converted output with its source (paths, sizes, per-file SHA-256; ignores a deliberate `$SystemUpdate` removal and accepts the exact deterministic `.xbe` media-enable patch while the active `XisoLibraryScope` enables it) |
 | `IImageHashService` | Singleton | Whole-image CRC-32/MD5/SHA-1/SHA-256/SHA3-256, xdvdfs tree hash and per-file sidecars (ISO/ZAR/STFS tree hashes) |
 | `IXisoRecoveryService` | Singleton | In-place `XisoReader.Repair` (always with `.old` backup) and `XisoReader.Salvage` |
 | `IXisoSplitService` | Singleton | `XisoReader.SplitXiso` / `JoinSplitXiso` with a post-join audit |
@@ -110,21 +110,28 @@ MainWindow (Convert tab)
          └─ final summary (success/fail/skip counts, elapsed time)
 ```
 
-The requested output format flows from the UI through `ConvertFilesAsync`/`ConvertAsync`:
-**XISO**, **ZAR**, **CSO**, and **CCI** go to `IXisoSharpService.ConvertIsoAsync` — XISO uses
-`XisoReader.Rewrite`, ZAR streams the game-partition tree via `XisoZarchive.CreateZar` (Redump
-partition offsets detected with `XgdTables`), CSO repacks non-optimized inputs to a
-temporary XISO and calls `CisoWriter.CompressToCso` (CISO v2/LZ4), and CCI reuses the same
-preparation and calls `XisoCci.CompressToCci` (single file, level 9). **CHD** goes to
+The requested output format and XBE media-enable option flow from the UI through
+`ConvertFilesAsync`/`ConvertAsync` and the per-file dispatcher: **XISO**, **ZAR**, **CSO**, and
+**CCI** go to `IXisoSharpService.ConvertIsoAsync` - XISO uses `XisoReader.Rewrite`, ZAR streams
+the game-partition tree via `XisoZarchive.CreateZar` (Redump partition offsets detected with
+`XgdTables`), CSO repacks non-optimized inputs to a temporary XISO and calls
+`CisoWriter.CompressToCso` (CISO v2/LZ4), and CCI reuses the same preparation and calls
+`XisoCci.CompressToCci` (single file, level 9). **CHD** goes to
 `IChdService.ConvertIsoToChdAsync`, which reuses the optimized-XISO rewrite for non-optimized
 inputs and then calls `ChdEncoder.EncodeRaw` (CHDSharp) with the chdman `createdvd` preset
 (4096-byte hunks, 2048-byte units, `lzma,zlib,huff,flac`, `DVD ` metadata), followed by a
-header check and — when output integrity is enabled — a full `Chd.CheckFile` deep verification.
+header check and - when output integrity is enabled - a full `Chd.CheckFile` deep verification.
 
-Already-optimized inputs are skipped by default; when **Skip $SystemUpdate** is enabled they are
-rewritten through the `$SystemUpdate` filter before CSO/CCI/CHD packing, so the option is honored
-for every output format. With output integrity enabled, non-CHD formats are additionally compared
-with their source by `IConversionValidationService` (paths, sizes and per-file SHA-256).
+`XisoLibraryScope` applies the selected `$SystemUpdate` filter and `.xbe` media-enable setting
+around XISOSharp calls, so writes and validation see the same configuration. XISOSharp 2.2.1's
+`XisoValidator` accepts only the exact deterministic media-enable patch while that setting is on
+and requires byte-identical `.xbe` checksums when it is off. Already-optimized inputs are skipped
+for XISO output unless `$SystemUpdate` removal or the media-enable patch requires a rewrite. When
+the patch is enabled, CSO/CCI/CHD rewrite already-optimized sources and ZAR prepares a patched
+temporary optimized XISO so streaming/direct packing cannot silently skip the patch; `$SystemUpdate`
+removal is likewise honored before every packed format. With output integrity enabled, non-CHD
+formats are additionally compared with their source by `IConversionValidationService` (paths,
+sizes and per-file SHA-256).
 
 ## Decompression Pipeline
 
@@ -172,7 +179,7 @@ Safety characteristics of the pipeline:
 - **Per-file isolation** — an unreadable, missing, or invalid file is reported individually and never aborts the remaining batch.
 - **Age- and ownership-checked temp cleanup** — only app-created GUID work folders older than six hours are deleted, so user folders and another instance's active work folders are safe.
 - **Lease-guarded explorer** - background copy-outs hold an explorer lease; the explorer is never disposed mid-extraction, loads and previews/hash jobs are generation-guarded, and the close flow is reentrancy-guarded.
-- **Shared reads and scoped library state** - metadata, title/XBE reads and GOD folder resolution use share-aware streams (`FileShare.ReadWrite`), while `XisoLibraryScope` serializes XISOSharp write operations and keeps `.xbe` media-enable patching disabled.
+- **Shared reads and scoped library state** - metadata, title/XBE reads and GOD folder resolution use share-aware streams (`FileShare.ReadWrite`), while `XisoLibraryScope` serializes XISOSharp write operations and applies the caller's `.xbe` media-enable setting so conversion and validation agree (and restores the previous static state afterward).
 - **Cancellation is cooperative** — child processes and I/O loops observe a `CancellationToken`; cleanup runs with `CancellationToken.None` so it cannot mask the original error.
 
 ## Logging
@@ -243,7 +250,7 @@ a manual release-page download; no update failure generates a bug report.
 ## Testing
 
 The `XISOStudio.Tests` project (xUnit, Moq) covers models, services, and helper utilities with
-**1,811 tests**:
+**1,824 tests**:
 
 ```bash
 dotnet test CSharp_XISOStudio.sln

@@ -529,7 +529,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string input, string _, string outputName, OutputFormat _, bool _, bool _,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 convertedInputs.Add(Path.GetFileName(input));
                 outputNames.Add(outputName);
@@ -568,7 +568,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, string _, string outputName, OutputFormat _, bool _, bool _,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 outputNames.Add(outputName);
                 return FileProcessingStatus.Converted;
@@ -602,7 +602,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string input, string _, string outputName, OutputFormat _, bool _, bool _,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 convertedInputs.Add(Path.GetFileName(input));
                 outputNames.Add(outputName);
@@ -633,7 +633,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, string _, string outputName, bool _, bool _,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 capturedOutputName = outputName;
                 return FileProcessingStatus.Converted;
@@ -668,7 +668,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, string _, string outputName, OutputFormat _, bool _, bool _,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 outputNames.Add(outputName);
                 return FileProcessingStatus.Converted;
@@ -942,7 +942,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, string _, string outputName, OutputFormat format, bool _, bool _,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 capturedName = outputName;
                 capturedFormat = format;
@@ -970,7 +970,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, string _, string outputName, OutputFormat format, bool _, bool _,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 capturedName = outputName;
                 capturedFormat = format;
@@ -998,7 +998,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, string _, string outputName, OutputFormat format, bool _, bool _,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 capturedName = outputName;
                 capturedFormat = format;
@@ -1025,7 +1025,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, string _, string outputName, bool _, bool _,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 capturedName = outputName;
                 return FileProcessingStatus.Converted;
@@ -1221,7 +1221,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .Returns((string input, string _, string _, OutputFormat _, bool _, bool _,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 convertedInputs.Add(input);
                 return Task.FromResult(FileProcessingStatus.Converted);
@@ -1266,7 +1266,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .Returns((string _, string _, string _, OutputFormat _, bool _, bool _,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 // ReSharper disable once AccessToDisposedClosure
                 cts.Cancel();
@@ -1350,7 +1350,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .Returns((string _, string _, string outputName, OutputFormat _, bool _, bool _,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 outputNames.Add(outputName);
                 return Task.FromResult(FileProcessingStatus.Converted);
@@ -1419,7 +1419,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .Returns((string _, string _, string _, OutputFormat _, bool _, bool _,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 // Remove the whole source folder after the readability probe has passed,
                 // exactly like a drive or folder disappearing mid-batch.
@@ -1473,7 +1473,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .Returns((string _, string _, string _, OutputFormat _, bool skipSystemUpdate, bool checkIntegrity,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 capturedSkip = skipSystemUpdate;
                 capturedIntegrity = checkIntegrity;
@@ -1500,7 +1500,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .Returns((string _, string _, string _, bool skipSystemUpdate, bool checkIntegrity,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 capturedSkip = skipSystemUpdate;
                 capturedIntegrity = checkIntegrity;
@@ -1526,7 +1526,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .Returns((string _, string _, string _, OutputFormat _, bool skipSystemUpdate, bool _,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 capturedSkip = skipSystemUpdate;
                 return Task.FromResult(FileProcessingStatus.Converted);
@@ -1542,6 +1542,85 @@ public class OrchestratorServiceTests : IDisposable
             OutputFormat.Xiso, new Progress<BatchOperationProgress>(), CloudRetrySkip, CancellationToken.None);
 
         Assert.True(capturedSkip);
+    }
+
+    [Fact]
+    public async Task ConvertFilesAsyncPassesMediaPatchToXisoEngine()
+    {
+        var isoPath = CreateTempFile("game.iso", "iso data");
+        bool? capturedMediaPatch = null;
+        var xisoSharp = new Mock<IXisoSharpService>();
+        xisoSharp.Setup(static s => s.ConvertIsoAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
+                It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .Returns((string _, string _, string _, OutputFormat _, bool _, bool _,
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool applyMediaPatch) =>
+            {
+                capturedMediaPatch = applyMediaPatch;
+                return Task.FromResult(FileProcessingStatus.Converted);
+            });
+        var orchestrator = CreateOrchestrator(new Mock<IFileExtractor>(), FileProcessingStatus.Converted,
+            xisoSharp: xisoSharp);
+
+        await orchestrator.ConvertFilesAsync([isoPath], Path.Combine(_tempDir, "out"), false, false, false,
+            OutputFormat.Xiso, new Progress<BatchOperationProgress>(), CloudRetrySkip, CancellationToken.None,
+            applyMediaPatch: true);
+
+        Assert.True(capturedMediaPatch);
+    }
+
+    [Fact]
+    public async Task ConvertFilesAsyncPassesMediaPatchToChdEngine()
+    {
+        var isoPath = CreateTempFile("game.iso", "iso data");
+        bool? capturedMediaPatch = null;
+        var chdService = new Mock<IChdService>();
+        chdService.Setup(static s => s.ConvertIsoToChdAsync(It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>(),
+                It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .Returns((string _, string _, string _, bool _, bool _, IProgress<BatchOperationProgress> _,
+                CancellationToken _, bool applyMediaPatch) =>
+            {
+                capturedMediaPatch = applyMediaPatch;
+                return Task.FromResult(FileProcessingStatus.Converted);
+            });
+        var orchestrator = CreateOrchestrator(new Mock<IFileExtractor>(), FileProcessingStatus.Converted,
+            chdService: chdService);
+
+        await orchestrator.ConvertFilesAsync([isoPath], Path.Combine(_tempDir, "out"), false, false, false,
+            OutputFormat.Chd, new Progress<BatchOperationProgress>(), CloudRetrySkip, CancellationToken.None,
+            applyMediaPatch: true);
+
+        Assert.True(capturedMediaPatch);
+    }
+
+    [Fact]
+    public async Task ConvertFilesAsyncArchiveExtractedIsoReceivesMediaPatch()
+    {
+        var archivePath = CreateTempFile("games.zip", "archive data");
+        bool? capturedMediaPatch = null;
+        var xisoSharp = new Mock<IXisoSharpService>();
+        xisoSharp.Setup(static s => s.ConvertIsoAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
+                It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .Returns((string _, string _, string _, OutputFormat _, bool _, bool _,
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool applyMediaPatch) =>
+            {
+                capturedMediaPatch = applyMediaPatch;
+                return Task.FromResult(FileProcessingStatus.Converted);
+            });
+        var extractor = CreateExtractor((100L, 1), path =>
+        {
+            Directory.CreateDirectory(path);
+            File.WriteAllText(Path.Combine(path, "disc.iso"), "iso data");
+        }, new ArchiveExtractionResult(true, []));
+        var orchestrator = CreateOrchestrator(extractor, FileProcessingStatus.Converted, xisoSharp: xisoSharp);
+
+        await orchestrator.ConvertFilesAsync([archivePath], Path.Combine(_tempDir, "out"), false, false, false,
+            OutputFormat.Xiso, new Progress<BatchOperationProgress>(), CloudRetrySkip, CancellationToken.None,
+            applyMediaPatch: true);
+
+        Assert.True(capturedMediaPatch);
     }
 
     #endregion
@@ -1743,7 +1822,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .Returns((string input, string _, string _, OutputFormat _, bool _, bool _,
-                    IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                    IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
                 input.Equals(first, StringComparison.OrdinalIgnoreCase)
                     ? Task.FromException<FileProcessingStatus>(new DirectoryNotFoundException("Output drive gone"))
                     : Task.FromResult(FileProcessingStatus.Converted));
@@ -1769,7 +1848,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .Returns((string input, string _, string _, OutputFormat _, bool _, bool _,
-                    IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                    IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
                 input.Equals(first, StringComparison.OrdinalIgnoreCase)
                     ? Task.FromException<FileProcessingStatus>(
                         new IOException("The device is not ready.", unchecked((int)0x80070015)))
@@ -1796,7 +1875,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .Returns((string input, string _, string _, OutputFormat _, bool _, bool _,
-                    IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                    IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
                 input.Equals(first, StringComparison.OrdinalIgnoreCase)
                     ? Task.FromException<FileProcessingStatus>(
                         new IOException("There is not enough space on the disk.", unchecked((int)0x80070070)))
@@ -1825,7 +1904,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .Returns((string input, string _, string _, OutputFormat _, bool _, bool _,
-                    IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                    IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
                 input.Equals(first, StringComparison.OrdinalIgnoreCase)
                     ? Task.FromException<FileProcessingStatus>(new InvalidOperationException("engine exploded"))
                     : Task.FromResult(FileProcessingStatus.Converted));
@@ -1877,7 +1956,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .Returns((string input, string _, string _, OutputFormat _, bool _, bool _,
-                    IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                    IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
                 input.Equals(first, StringComparison.OrdinalIgnoreCase)
                     ? Task.FromException<FileProcessingStatus>(
                         new InvalidOperationException("End of stream reached while reading"))
@@ -2324,7 +2403,7 @@ public class OrchestratorServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .Returns((string _, string _, string outputName, OutputFormat _, bool _, bool _,
-                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+                IProgress<BatchOperationProgress> _, CancellationToken _, bool _) =>
             {
                 capturedOutputName = outputName;
                 return Task.FromResult(FileProcessingStatus.Converted);

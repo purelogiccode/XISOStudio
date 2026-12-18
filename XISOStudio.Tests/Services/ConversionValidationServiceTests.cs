@@ -134,6 +134,49 @@ public sealed class ConversionValidationServiceTests : IDisposable
     }
 
     [Fact]
+    public void DeterministicMediaEnablePatchIsAcceptedOnlyWhenLibrarySettingIsEnabled()
+    {
+        const int patternOffset = 0x107;
+        var xbe = new byte[8192];
+        byte[] pattern = [0xE8, 0xCA, 0xFD, 0xFF, 0xFF, 0x85, 0xC0, 0x7D];
+        pattern.CopyTo(xbe, 0x100);
+
+        var sourceDirectory = Path.Combine(_tempRoot, "media-source");
+        Directory.CreateDirectory(sourceDirectory);
+        File.WriteAllBytes(Path.Combine(sourceDirectory, "default.xbe"), xbe);
+        var source = Path.Combine(_tempRoot, "media-source.iso");
+        using (XisoLibraryScope.Enter(mediaEnable: false))
+        {
+            Assert.Equal(0, XisoWriter.PackFromDirectory(sourceDirectory, source));
+        }
+
+        byte[] patched = (byte[])xbe.Clone();
+        patched[patternOffset] = 0xEB;
+        var outputDirectory = Path.Combine(_tempRoot, "media-output");
+        Directory.CreateDirectory(outputDirectory);
+        File.WriteAllBytes(Path.Combine(outputDirectory, "default.xbe"), patched);
+        var output = Path.Combine(_tempRoot, "media-output.iso");
+        using (XisoLibraryScope.Enter(mediaEnable: false))
+        {
+            Assert.Equal(0, XisoWriter.PackFromDirectory(outputDirectory, output));
+        }
+
+        using (XisoLibraryScope.Enter(mediaEnable: true))
+        {
+            var accepted = _service.ValidateConversion(source, output, verifyChecksums: true);
+            Assert.True(accepted.Passed);
+            Assert.Empty(accepted.Issues);
+        }
+
+        using (XisoLibraryScope.Enter(mediaEnable: false))
+        {
+            var rejected = _service.ValidateConversion(source, output, verifyChecksums: true);
+            Assert.False(rejected.Passed);
+            Assert.Contains(rejected.Issues, static issue => issue.Type == ValidationIssueType.ChecksumMismatch);
+        }
+    }
+
+    [Fact]
     public void NestedSystemUpdateFolderIsIgnoredWhenRequested()
     {
         var sourceDirectory = Path.Combine(_tempRoot, "nested-su-source");

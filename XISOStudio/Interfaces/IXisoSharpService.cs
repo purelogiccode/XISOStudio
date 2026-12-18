@@ -22,8 +22,11 @@ public interface IXisoSharpService
     /// <param name="checkIntegrity">Whether to validate image structure: the converted XISO output, or the source image when producing ZAR/CSO (those formats are streamed and are not re-read afterwards).</param>
     /// <param name="progress">Receives batch progress and status updates.</param>
     /// <param name="token">Token that cancels the conversion.</param>
+    /// <param name="applyMediaPatch">
+    /// Whether to apply the deterministic <c>.xbe</c> media-enable patch (extract-xiso compatible).
+    /// </param>
     /// <returns>The status of the completed conversion.</returns>
     Task<FileProcessingStatus> ConvertIsoAsync(string inputFile, string outputFolder, string outputFileName,
         OutputFormat outputFormat, bool skipSystemUpdate, bool checkIntegrity,
-        IProgress<BatchOperationProgress> progress, CancellationToken token);
+        IProgress<BatchOperationProgress> progress, CancellationToken token, bool applyMediaPatch = false);
 }

@@ -208,7 +208,8 @@ public partial class MainWindow
                     SkipSystemUpdateCheckBox.IsChecked ?? false,
                     CheckOutputIntegrityCheckBox.IsChecked ?? false,
                     outputFormat,
-                    progress, HandleCloudRetryRequestAsync, cts.Token);
+                    progress, HandleCloudRetryRequestAsync, cts.Token,
+                    applyMediaPatch: ApplyXbeMediaPatchCheckBox.IsChecked ?? false);
             }
             catch (OperationCanceledException ex)
             {

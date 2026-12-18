@@ -22,8 +22,12 @@ public interface IChdService
     /// <param name="checkIntegrity">Whether to verify the result after conversion.</param>
     /// <param name="progress">Receives batch progress and status updates.</param>
     /// <param name="token">Token that cancels the conversion.</param>
+    /// <param name="applyMediaPatch">
+    /// Whether to apply the deterministic <c>.xbe</c> media-enable patch while preparing the
+    /// optimized source image (extract-xiso compatible).
+    /// </param>
     /// <returns>The status of the completed conversion.</returns>
     Task<FileProcessingStatus> ConvertIsoToChdAsync(string inputFile, string outputFolder,
         string outputFileName, bool skipSystemUpdate, bool checkIntegrity,
-        IProgress<BatchOperationProgress> progress, CancellationToken token);
+        IProgress<BatchOperationProgress> progress, CancellationToken token, bool applyMediaPatch = false);
 }

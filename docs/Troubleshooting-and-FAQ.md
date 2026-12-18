@@ -37,12 +37,20 @@ an environmental condition: it is logged at Information level and does **not** g
 
 ### Converted `.xbe` checksum differs / output validation fails
 
-The optional media-enable patch sometimes built into XISOSharp rewrites a small pattern inside
-`.xbe` files, which made converted images differ from their Redump source and caused output
-validation to report checksum mismatches. Since **3.3.4** the application disables that patch for
-every conversion, decompression, salvage and repair operation: `.xbe` files are copied byte-for-byte
-and conversion validation matches the source. Converted images from older versions that were
-patched can be reconverted with the current release.
+By default, **Apply XBE media-enable patch** is enabled on the Convert tab, matching extract-xiso
+behavior for modded/softmod Xbox HDD use. It changes only `.xbe` files containing the exact 8-byte
+media-check pattern (`E8 CA FD FF FF 85 C0 7D`), rewriting the final byte from `7D` to `EB`. Xbox 360
+`.xex` files, `.xbe` files without the pattern, and already-patched files are untouched. Emulators
+generally do not need the patch; uncheck the option if you want byte-identical output for strict
+archival or raw checksum comparisons. Decompression, salvage and repair operations never apply the
+patch.
+
+When **Check integrity of the output file** is enabled, the exact deterministic `.xbe` patch is
+accepted as an expected difference while the option is enabled; any other content difference still
+fails validation. With the option unchecked, `.xbe` files must match their source byte-for-byte. If
+validation fails in either mode, the conversion or the source is genuinely different (for example a
+corrupt image, a truncated write, or an unexpected file change), so check the log and the source
+image.
 
 ### Access to the path is denied
 

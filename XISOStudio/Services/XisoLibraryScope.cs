@@ -5,11 +5,10 @@ namespace XISOStudio.Services;
 
 /// <summary>
 /// Serializes XISOSharp operations in this process and applies the application's
-/// preservation settings around them. XISOSharp exposes the <c>$SystemUpdate</c> filter,
+/// conversion settings around them. XISOSharp exposes the <c>$SystemUpdate</c> filter,
 /// diagnostics callbacks and <c>.xbe</c> media-enable patching as process-wide static
-/// state. XISO Studio must keep converted images byte-identical to their source so the
-/// source-vs-output validation can verify every file, so media-enable patching is always
-/// disabled for the duration of the scope and restored afterwards.
+/// state. Each scope applies the caller's media-enable choice so conversion and
+/// source-vs-output validation see the same setting, then restores the previous values.
 /// </summary>
 internal sealed class XisoLibraryScope : IDisposable
 {
@@ -28,7 +27,7 @@ internal sealed class XisoLibraryScope : IDisposable
     private readonly Action<string>? _previousForwardError;
     private int _disposed;
 
-    private XisoLibraryScope(ILogger? forwardLogger, bool removeSystemUpdate)
+    private XisoLibraryScope(ILogger? forwardLogger, bool removeSystemUpdate, bool mediaEnable)
     {
         var depth = Depth.Value;
         if (depth == 0)
@@ -42,7 +41,7 @@ internal sealed class XisoLibraryScope : IDisposable
         _previousForwardInfo = Logger.ForwardInfo;
         _previousForwardError = Logger.ForwardError;
 
-        Logger.MediaEnable = false;
+        Logger.MediaEnable = mediaEnable;
         Logger.RemoveSystemUpdate = removeSystemUpdate;
 
         if (forwardLogger != null)
@@ -64,9 +63,14 @@ internal sealed class XisoLibraryScope : IDisposable
     /// the existing forwarding callbacks untouched.
     /// </param>
     /// <param name="removeSystemUpdate">Whether to exclude <c>$SystemUpdate</c> from the image.</param>
+    /// <param name="mediaEnable">
+    /// Whether to apply the <c>.xbe</c> media-enable patch while writing and accept that
+    /// deterministic patch during validation.
+    /// </param>
     /// <returns>The scope; dispose it to restore the previous library settings.</returns>
-    internal static XisoLibraryScope Enter(ILogger? forwardLogger = null, bool removeSystemUpdate = false) =>
-        new(forwardLogger, removeSystemUpdate);
+    internal static XisoLibraryScope Enter(ILogger? forwardLogger = null, bool removeSystemUpdate = false,
+        bool mediaEnable = false) =>
+        new(forwardLogger, removeSystemUpdate, mediaEnable);
 
     /// <inheritdoc/>
     public void Dispose()

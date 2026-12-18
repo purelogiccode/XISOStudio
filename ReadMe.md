@@ -24,7 +24,7 @@
 [![Powered by ZArchiveSharp](https://img.shields.io/badge/Powered%20by-ZArchiveSharp-8A2BE2.svg)](https://github.com/purelogiccode/ZArchiveSharp)
 [![Powered by SharpCompress](https://img.shields.io/badge/Powered%20by-SharpCompress-8A2BE2.svg)](https://github.com/adamhathcock/sharpcompress)
 [![Formats](https://img.shields.io/badge/formats-ISO%20%7C%20XISO%20%7C%20ZAR%20%7C%20CSO%20%7C%20CCI%20%7C%20CHD%20%7C%20GOD-orange.svg)](#supported-formats)
-[![Tests](https://img.shields.io/badge/tests-1811%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-1824%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
 [![Code analyzers](https://img.shields.io/badge/analyzers-Meziantou%20%7C%20Roslynator-blueviolet)](docs/Architecture.md)
 [![Made with C#](https://img.shields.io/badge/Made%20with-C%23-239120.svg?logo=csharp&logoColor=white)](https://dotnet.microsoft.com/languages/csharp)
 [![Nullable](https://img.shields.io/badge/nullable-enabled-blue.svg)](https://learn.microsoft.com/dotnet/csharp/nullable-references)
@@ -250,7 +250,8 @@ Read the full [What's New](WhatsNew.md) or browse the [Release Notes](docs/Relea
 - **Archive Support**: Process `.zip`, `.7z`, and `.rar` files directly with high-performance extraction via SharpCompress, with an automatic 7-Zip CLI fallback for any archive the built-in extractor cannot open or decompress
 - **Encrypted Archive Detection**: Automatically detects password-protected archives and provides clear guidance for manual extraction, preventing cryptic extraction failures
 - **System Update Removal**: Option to skip the `$SystemUpdate` folder for additional space savings
-- **Skip Already Optimized**: Images that already carry the optimized XISO tag are detected and skipped
+- **XBE Media-Enable Patch**: Extract-xiso-compatible checkbox (on by default) that changes one byte (`7D` → `EB`) in `.xbe` files containing the exact media-check pattern so games can run from HDD on modded/softmod Xbox; `.xex` files and non-matching/already-patched `.xbe` files are untouched. Emulators do not need it; uncheck for byte-identical output. Applies to every output format, and integrity validation accepts the exact intentional patch while enabled.
+- **Skip Already Optimized**: Images that already carry the optimized XISO tag are detected and skipped unless `$SystemUpdate` removal or the XBE media-enable patch requires a rewrite
 
 ### ✅ Integrity Testing
 - **Structural Validation**: Deep traversal of the XDVDFS file tree (ISO, CSO, CCI, and the Xbox filesystem inside CHD images), the ZAR archive tree, or the SHA-1 hash tree of an XBLA/XBLIG STFS package
@@ -327,11 +328,11 @@ your installation it offers to download and install the update:
 2. Click **"Select Input Folder"** and choose the directory containing your ISO files
 3. Click **"Select Output Folder"** to specify where converted files will be saved
 4. Configure options:
-    - **Remove System Update**: Skip `$SystemUpdate` folder to save space
-    - **Replace Originals**: Replace input files with converted versions
-    - **Test After Conversion**: Automatically verify converted ISOs
-    - **Check Output Integrity**: Structurally validate each converted XISO before reporting success
-5. Click **"Convert"** to start the batch process
+    - **Apply XBE media-enable patch**: Checked by default for extract-xiso-compatible output; uncheck for byte-identical archival copies
+    - **Skip $SystemUpdate**: Omit the `$SystemUpdate` folder to save space
+    - **Delete original files after successful conversion**: Replace inputs with converted versions after verification
+    - **Check integrity of the output file**: Validate each converted output before reporting success
+5. Click **"Start Conversion"** to start the batch process
 
 ### Testing Image Integrity
 1. Switch to the **"Test Integrity"** tab
@@ -356,7 +357,8 @@ All conversion is performed by the **[XISOSharp](https://github.com/purelogiccod
 - **Output Size**: Smallest — video partition, padding, and inter-file gaps are removed
 - **No External Tool**: The engine is a managed library bundled with the application
 - **Redump-Aware**: Automatically detects XGD1/XGD2/XGD3 and hybrid partition offsets
-- **Already Optimized**: Images carrying the optimized tag are skipped automatically
+- **Already Optimized**: Images carrying the optimized tag are skipped automatically unless `$SystemUpdate` removal or the XBE media-enable patch requires a rewrite
+- **XBE Media-Enable Patch**: Optional extract-xiso-compatible patch for qualifying `.xbe` files (on by default) so games can run from HDD on modded/softmod Xbox; uncheck for byte-identical output
 
 ### What Gets Removed
 

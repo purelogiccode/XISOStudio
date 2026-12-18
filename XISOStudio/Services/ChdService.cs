@@ -58,10 +58,11 @@ public class ChdService : IChdService
     /// <param name="checkIntegrity">Whether to perform a full deep verification of the encoded CHD.</param>
     /// <param name="progress">Progress sink that receives status updates.</param>
     /// <param name="token">Cancellation token for the conversion.</param>
+    /// <param name="applyMediaPatch">Whether to apply the <c>.xbe</c> media-enable patch while preparing the source.</param>
     /// <returns>The conversion status, or a failure status when the input is invalid or conversion fails.</returns>
     public async Task<FileProcessingStatus> ConvertIsoToChdAsync(string inputFile, string outputFolder,
         string outputFileName, bool skipSystemUpdate, bool checkIntegrity,
-        IProgress<BatchOperationProgress> progress, CancellationToken token)
+        IProgress<BatchOperationProgress> progress, CancellationToken token, bool applyMediaPatch = false)
     {
         var fileName = Path.GetFileName(inputFile);
         _logger.Information("Converting '{FileName}' to CHD using CHDSharp...", fileName);
@@ -130,8 +131,9 @@ public class ChdService : IChdService
             // CHD holds the optimized game partition, so non-optimized (Redump) inputs are
             // first rewritten through the existing XISO pipeline into a temporary file.
             // Already-optimized inputs are rewritten too when $SystemUpdate must be stripped
-            // (CHD encoding has no filter of its own).
-            if (!XisoReader.IsOptimizedImage(inputFile) || skipSystemUpdate)
+            // or the XBE media-enable patch must be applied (CHD encoding has no filter or
+            // patch step of its own).
+            if (!XisoReader.IsOptimizedImage(inputFile) || skipSystemUpdate || applyMediaPatch)
             {
                 tempDir = Path.Combine(Path.GetTempPath(), TempSubfolder, Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(tempDir);
@@ -140,7 +142,7 @@ public class ChdService : IChdService
                 _logger.Information("Preparing an optimized XISO for CHD compression...");
 
                 var rewriteStatus = await _xisoSharpService.ConvertIsoAsync(inputFile, tempDir, "source.iso",
-                    OutputFormat.Xiso, skipSystemUpdate, checkIntegrity: false, progress, token);
+                    OutputFormat.Xiso, skipSystemUpdate, checkIntegrity: false, progress, token, applyMediaPatch);
                 if (rewriteStatus != FileProcessingStatus.Converted)
                 {
                     _logger.Information("Could not prepare '{FileName}' for CHD compression.", fileName);

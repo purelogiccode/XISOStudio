@@ -48,6 +48,36 @@ public sealed class ChdServiceTests : IDisposable
         return isoPath;
     }
 
+    private string CreateOptimizedXisoWithMediaPatchSite(string name = "game-media.iso")
+    {
+        byte[] pattern = [0xE8, 0xCA, 0xFD, 0xFF, 0xFF, 0x85, 0xC0, 0x7D];
+        var xbe = new byte[8192];
+        "XBEH"u8.CopyTo(xbe);
+        pattern.CopyTo(xbe, 0x100);
+
+        var sourceDir = Path.Combine(_tempRoot, "source-media-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(sourceDir);
+        File.WriteAllBytes(Path.Combine(sourceDir, "default.xbe"), xbe);
+
+        var isoPath = Path.Combine(_tempRoot, name);
+        using (XisoLibraryScope.Enter())
+        {
+            Assert.Equal(0, XisoWriter.PackFromDirectory(sourceDir, isoPath));
+        }
+
+        return isoPath;
+    }
+
+    private static byte[] CreatePatchedXbe()
+    {
+        byte[] pattern = [0xE8, 0xCA, 0xFD, 0xFF, 0xFF, 0x85, 0xC0, 0x7D];
+        var xbe = new byte[8192];
+        "XBEH"u8.CopyTo(xbe);
+        pattern.CopyTo(xbe, 0x100);
+        xbe[0x100 + 7] = 0xEB;
+        return xbe;
+    }
+
     private static void RemoveOptimizedTag(string isoPath)
     {
         using var stream = new FileStream(isoPath, FileMode.Open, FileAccess.Write, FileShare.None);
@@ -198,6 +228,57 @@ public sealed class ChdServiceTests : IDisposable
         xisoSharp.Verify(static s => s.ConvertIsoAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
             It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
             It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task OptimizedImageWithMediaPatchRewritesBeforeEncoding()
+    {
+        var isoPath = CreateOptimizedXiso();
+        var before = SnapshotChdTempFolders();
+        var xisoSharp = new Mock<IXisoSharpService>();
+        xisoSharp.Setup(static s => s.ConvertIsoAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
+                It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .ReturnsAsync((string input, string outputFolder, string _, OutputFormat _, bool _, bool _,
+                IProgress<BatchOperationProgress>? _, CancellationToken _, bool _) =>
+            {
+                Directory.CreateDirectory(outputFolder);
+                File.Copy(input, Path.Combine(outputFolder, "source.iso"), overwrite: true);
+                return FileProcessingStatus.Converted;
+            });
+        var service = new ChdService(_logger.Logger, xisoSharp.Object);
+
+        var status = await service.ConvertIsoToChdAsync(isoPath, Path.Combine(_tempRoot, "out"), "game.chd", false,
+            false, new CollectingProgress(), CancellationToken.None, applyMediaPatch: true);
+
+        Assert.Equal(FileProcessingStatus.Converted, status);
+        xisoSharp.Verify(s => s.ConvertIsoAsync(isoPath,
+            It.Is<string>(static folder => folder.Contains("XISOStudio_Chd", StringComparison.OrdinalIgnoreCase)),
+            "source.iso", OutputFormat.Xiso, false, false,
+            It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>(), true), Times.Once);
+        Assert.True(before.SetEquals(SnapshotChdTempFolders()));
+    }
+
+    [Fact]
+    public async Task ConvertOptimizedIsoAppliesMediaPatchBeforeEncoding()
+    {
+        var isoPath = CreateOptimizedXisoWithMediaPatchSite();
+        var service = CreateService();
+        var outputFolder = Path.Combine(_tempRoot, "out");
+
+        var status = await service.ConvertIsoToChdAsync(isoPath, outputFolder, "game.chd", false, true,
+            new CollectingProgress(), CancellationToken.None, applyMediaPatch: true);
+
+        Assert.Equal(FileProcessingStatus.Converted, status);
+        var outputPath = Path.Combine(outputFolder, "game.chd");
+        AssertValidDvdChd(outputPath);
+        var extractedPath = Path.Combine(_tempRoot, "media-patch-chd.xbe");
+        using (var explorer = ImageExplorerFactory.Open(outputPath))
+        {
+            explorer.CopyOut("/default.xbe", extractedPath);
+        }
+
+        Assert.Equal(CreatePatchedXbe(), await File.ReadAllBytesAsync(extractedPath));
     }
 
     [Fact]
@@ -529,7 +610,7 @@ public sealed class ChdServiceTests : IDisposable
                 It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
                 It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string input, string outputFolder, string _, OutputFormat _, bool _, bool _,
-                IProgress<BatchOperationProgress>? _, CancellationToken _) =>
+                IProgress<BatchOperationProgress>? _, CancellationToken _, bool _) =>
             {
                 Directory.CreateDirectory(outputFolder);
                 File.Copy(input, Path.Combine(outputFolder, "source.iso"), overwrite: true);

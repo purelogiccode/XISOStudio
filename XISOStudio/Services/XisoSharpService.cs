@@ -63,13 +63,18 @@ public class XisoSharpService : IXisoSharpService
     /// <param name="checkIntegrity">Whether to validate the source or output image structure.</param>
     /// <param name="progress">Receives progress updates during the conversion.</param>
     /// <param name="token">Token used to cancel the conversion.</param>
+    /// <param name="applyMediaPatch">
+    /// Whether to apply the deterministic <c>.xbe</c> media-enable patch (extract-xiso compatible).
+    /// </param>
     /// <returns>The outcome of the conversion.</returns>
     public async Task<FileProcessingStatus> ConvertIsoAsync(string inputFile, string outputFolder,
         string outputFileName, OutputFormat outputFormat, bool skipSystemUpdate, bool checkIntegrity,
-        IProgress<BatchOperationProgress> progress, CancellationToken token)
+        IProgress<BatchOperationProgress> progress, CancellationToken token, bool applyMediaPatch = false)
     {
         var fileName = Path.GetFileName(inputFile);
-        _logger.Information("Converting '{FileName}' to {OutputFormat} using XISOSharp...", fileName, outputFormat);
+        _logger.Information(
+            "Converting '{FileName}' to {OutputFormat} using XISOSharp (XBE media-enable patch: {MediaPatch})...",
+            fileName, outputFormat, applyMediaPatch ? "enabled" : "disabled");
 
         if (!File.Exists(inputFile))
         {
@@ -94,11 +99,12 @@ public class XisoSharpService : IXisoSharpService
                 return FileProcessingStatus.Failed;
             }
 
-            // XISO output skips images that are already optimized — unless $SystemUpdate must be
-            // stripped, which requires a rewrite. Compressed formats still have to pack those
-            // images (the container is what changes).
+            // XISO output skips images that are already optimized - unless $SystemUpdate must be
+            // stripped or the XBE media-enable patch must be applied, both of which require a
+            // rewrite. Compressed formats still have to pack those images (the container is what
+            // changes).
             if (outputFormat == OutputFormat.Xiso && !isStfsPackage && !skipSystemUpdate &&
-                XisoReader.IsOptimizedImage(inputFile))
+                !applyMediaPatch && XisoReader.IsOptimizedImage(inputFile))
             {
                 _logger.Information("'{FileName}' is already an optimized XISO. Skipping conversion.", fileName);
                 return FileProcessingStatus.AlreadyOptimized;
@@ -153,13 +159,13 @@ public class XisoSharpService : IXisoSharpService
             () => outputFormat switch
             {
                 OutputFormat.Zar => ConvertToCompressedCore(OutputFormat.Zar, inputFile, outputPath,
-                    skipSystemUpdate, checkIntegrity, progress, token),
+                    skipSystemUpdate, checkIntegrity, applyMediaPatch, progress, token),
                 OutputFormat.Cso => ConvertToCompressedCore(OutputFormat.Cso, inputFile, outputPath,
-                    skipSystemUpdate, checkIntegrity, progress, token),
+                    skipSystemUpdate, checkIntegrity, applyMediaPatch, progress, token),
                 OutputFormat.Cci => ConvertToCompressedCore(OutputFormat.Cci, inputFile, outputPath,
-                    skipSystemUpdate, checkIntegrity, progress, token),
+                    skipSystemUpdate, checkIntegrity, applyMediaPatch, progress, token),
                 OutputFormat.Xiso => ConvertToXisoCore(inputFile, outputFolder, outputPath, skipSystemUpdate,
-                    checkIntegrity, progress, token),
+                    checkIntegrity, applyMediaPatch, progress, token),
                 // CHD encoding lives in IChdService; failing loudly prevents a mis-routed
                 // call from silently producing an XISO file under a .chd name.
                 _ => throw new ArgumentOutOfRangeException(nameof(outputFormat), outputFormat,
@@ -176,18 +182,19 @@ public class XisoSharpService : IXisoSharpService
     /// <param name="outputPath">Full path of the converted output file.</param>
     /// <param name="skipSystemUpdate">Whether to remove the $SystemUpdate folder from the output image.</param>
     /// <param name="checkIntegrity">Whether to validate the output image structure.</param>
+    /// <param name="applyMediaPatch">Whether to apply the <c>.xbe</c> media-enable patch.</param>
     /// <param name="progress">Receives progress updates during the conversion.</param>
     /// <param name="token">Token used to cancel the conversion.</param>
     /// <returns>The outcome of the conversion.</returns>
     private FileProcessingStatus ConvertToXisoCore(string inputFile, string outputFolder,
-        string outputPath, bool skipSystemUpdate, bool checkIntegrity, IProgress<BatchOperationProgress> progress,
-        CancellationToken token)
+        string outputPath, bool skipSystemUpdate, bool checkIntegrity, bool applyMediaPatch,
+        IProgress<BatchOperationProgress> progress, CancellationToken token)
     {
         var fileName = Path.GetFileName(inputFile);
         bool isStfsPackage = StfsSharp.StfsPackage.IsStfsPackage(inputFile);
         string? outIsoPath = null;
 
-        using var libraryScope = XisoLibraryScope.Enter(_logger, skipSystemUpdate);
+        using var libraryScope = XisoLibraryScope.Enter(_logger, skipSystemUpdate, applyMediaPatch);
         try
         {
             var progressAdapter = CreateRewriteProgressAdapter(progress);
@@ -196,7 +203,8 @@ public class XisoSharpService : IXisoSharpService
             {
                 // Rewrite applies the filter to the folder's contents but leaves the folder
                 // entry behind in XISOSharp 1.4.1, so use extract+repack for the filter.
-                return RepackWithoutSystemUpdate(inputFile, outputPath, checkIntegrity, progress, token);
+                return RepackWithoutSystemUpdate(inputFile, outputPath, checkIntegrity, applyMediaPatch,
+                    progress, token);
             }
 
             // An STFS package is not a sector image; Rewrite converts its file table to an
@@ -347,16 +355,18 @@ public class XisoSharpService : IXisoSharpService
     /// <param name="inputFile">Path of the source image to repack.</param>
     /// <param name="outputPath">Full path of the converted output file.</param>
     /// <param name="checkIntegrity">Whether to validate the output image structure.</param>
+    /// <param name="applyMediaPatch">Whether to apply the <c>.xbe</c> media-enable patch.</param>
     /// <param name="progress">Receives progress updates during the conversion.</param>
     /// <param name="token">Token used to cancel the conversion.</param>
     /// <returns>The outcome of the conversion.</returns>
     private FileProcessingStatus RepackWithoutSystemUpdate(string inputFile, string outputPath,
-        bool checkIntegrity, IProgress<BatchOperationProgress> progress, CancellationToken token)
+        bool checkIntegrity, bool applyMediaPatch, IProgress<BatchOperationProgress> progress,
+        CancellationToken token)
     {
         var fileName = Path.GetFileName(inputFile);
         string? tempDir = null;
 
-        using var libraryScope = XisoLibraryScope.Enter(removeSystemUpdate: true);
+        using var libraryScope = XisoLibraryScope.Enter(removeSystemUpdate: true, mediaEnable: applyMediaPatch);
         try
         {
             // No fallback to the default temp path: ResolveTempDirectory only throws when no
@@ -440,11 +450,12 @@ public class XisoSharpService : IXisoSharpService
     /// <param name="outputPath">Full path of the converted output file.</param>
     /// <param name="skipSystemUpdate">Whether to remove the $SystemUpdate folder from the output image.</param>
     /// <param name="checkIntegrity">Whether to validate the source image structure.</param>
+    /// <param name="applyMediaPatch">Whether to apply the <c>.xbe</c> media-enable patch.</param>
     /// <param name="progress">Receives progress updates during the conversion.</param>
     /// <param name="token">Token used to cancel the conversion.</param>
     /// <returns>The outcome of the conversion.</returns>
     private FileProcessingStatus ConvertToCompressedCore(OutputFormat outputFormat, string inputFile,
-        string outputPath, bool skipSystemUpdate, bool checkIntegrity,
+        string outputPath, bool skipSystemUpdate, bool checkIntegrity, bool applyMediaPatch,
         IProgress<BatchOperationProgress> progress, CancellationToken token)
     {
         var fileName = Path.GetFileName(inputFile);
@@ -457,8 +468,9 @@ public class XisoSharpService : IXisoSharpService
             _ => outputFormat.ToString()
         };
         string? tempDir = null;
+        bool sourceRewritten = false;
 
-        using var libraryScope = XisoLibraryScope.Enter(_logger, skipSystemUpdate);
+        using var libraryScope = XisoLibraryScope.Enter(_logger, skipSystemUpdate, applyMediaPatch);
         try
         {
             if (isStfsPackage)
@@ -485,6 +497,7 @@ public class XisoSharpService : IXisoSharpService
 
                 inputFile = rewrittenStfs;
                 skipSystemUpdate = false; // Rewrite already applied the filter.
+                sourceRewritten = true;
             }
 
             if (outputFormat is OutputFormat.Cso or OutputFormat.Cci)
@@ -492,10 +505,11 @@ public class XisoSharpService : IXisoSharpService
                 // CISO and CCI both compress a plain image stream; rewrite Redump/non-optimized
                 // inputs to a temporary optimized XISO first so the archive contains the game
                 // partition only and the $SystemUpdate filter applies. Already-optimized inputs
-                // are rewritten too when $SystemUpdate must be stripped (neither container has
-                // a filter of its own).
+                // are also rewritten when $SystemUpdate must be stripped or the XBE media-enable
+                // patch must be applied (neither container has a filter or patch step of its own).
                 var sourceForCompression = inputFile;
-                if (!XisoReader.IsOptimizedImage(inputFile) || skipSystemUpdate)
+                if (!XisoReader.IsOptimizedImage(inputFile) || skipSystemUpdate ||
+                    (applyMediaPatch && !sourceRewritten))
                 {
                     // No fallback to the default temp path: ResolveTempDirectory only throws
                     // when no local drive has enough space, and the default drive is one of
@@ -515,7 +529,7 @@ public class XisoSharpService : IXisoSharpService
                         // Rewrite leaves the $SystemUpdate folder entry behind; extract+repack
                         // removes it completely.
                         var filterStatus = RepackWithoutSystemUpdate(inputFile, tempXiso, checkIntegrity: false,
-                            progress, token);
+                            applyMediaPatch: applyMediaPatch, progress, token);
                         if (filterStatus != FileProcessingStatus.Converted)
                             return FileProcessingStatus.Failed;
                     }
@@ -570,16 +584,56 @@ public class XisoSharpService : IXisoSharpService
                 return FileProcessingStatus.Converted;
             }
 
-            if (checkIntegrity && !AuditSourceImage(inputFile, fileName)) return FileProcessingStatus.Failed;
+            // ZAR streams the game-partition tree straight from the source image, which does
+            // not apply the XBE media-enable patch. When patching is requested, prepare a
+            // temporary patched optimized XISO first and stream that instead.
+            var sourceForZar = inputFile;
+            if (applyMediaPatch && !sourceRewritten)
+            {
+                tempDir = PathHelper.ResolveTempDirectory(new FileInfo(inputFile).Length,
+                    "XISOStudio_Zar", _diskMonitorService);
+                Directory.CreateDirectory(tempDir);
 
-            // ZAR streams the game-partition tree straight from the source image.
-            var partitionOffset = GetGamePartitionOffset(inputFile);
+                progress.Report(new BatchOperationProgress
+                    { StatusText = "Preparing XISO for ZAR packing..." });
+
+                var tempXiso = Path.Combine(tempDir, "source.iso");
+                if (skipSystemUpdate)
+                {
+                    var filterStatus = RepackWithoutSystemUpdate(inputFile, tempXiso, checkIntegrity: false,
+                        applyMediaPatch: applyMediaPatch, progress, token);
+                    if (filterStatus != FileProcessingStatus.Converted)
+                        return FileProcessingStatus.Failed;
+                }
+                else
+                {
+                    var rewriteResult = XisoReader.Rewrite(inputFile, tempDir, out var rewrittenXiso, token,
+                        outputName: "source.iso", progress: CreateRewriteProgressAdapter(progress));
+                    if (rewriteResult != 0 || string.IsNullOrEmpty(rewrittenXiso) || !File.Exists(rewrittenXiso))
+                    {
+                        _logger.Information(
+                            "XISOSharp could not prepare '{FileName}' for ZAR packing (result code {ResultCode}).",
+                            fileName, rewriteResult);
+                        return FileProcessingStatus.Failed;
+                    }
+
+                    tempXiso = rewrittenXiso;
+                }
+
+                sourceForZar = tempXiso;
+            }
+
+            if (checkIntegrity && !AuditSourceImage(sourceForZar, fileName)) return FileProcessingStatus.Failed;
+
+            var partitionOffset = GetGamePartitionOffset(sourceForZar);
+            bool removeUpdateFromZar = skipSystemUpdate && !applyMediaPatch;
             progress.Report(new BatchOperationProgress { StatusText = "Packing to ZAR..." });
 
             bool zarResult;
-            using (var isoStream = new FileStream(inputFile, FileMode.Open, FileAccess.Read, FileShare.Read, 65536))
+            using (var isoStream = new FileStream(sourceForZar, FileMode.Open, FileAccess.Read, FileShare.Read,
+                65536))
             {
-                zarResult = XisoZarchive.CreateZar(isoStream, partitionOffset, outputPath, skipSystemUpdate,
+                zarResult = XisoZarchive.CreateZar(isoStream, partitionOffset, outputPath, removeUpdateFromZar,
                     true, token, null, CreateZarProgressAdapter(progress));
             }
 
@@ -590,7 +644,7 @@ public class XisoSharpService : IXisoSharpService
                 // XISOSharp 1.4.2 maps a structurally invalid image to the documented
                 // false result instead of throwing, so audit the source to keep invalid
                 // inputs classified as such rather than as a generic failure.
-                if (IsKnownInvalidImage(inputFile, fileName))
+                if (IsKnownInvalidImage(sourceForZar, fileName))
                 {
                     _logger.Information(
                         "Failed to convert '{FileName}' to {Format}. The file may not be a valid Xbox/Xbox 360 ISO image, " +

@@ -4,8 +4,10 @@ namespace XISOStudio.Interfaces;
 
 /// <summary>
 /// Compares a converted image against its source: every file must exist in both trees with
-/// the same size and, when requested, the same SHA-256 hash. Supports ISO, split ISO, CISO,
-/// CCI and ZAR on either side (CHD is verified through CHDSharp instead).
+/// the same size and, when requested, the same SHA-256 hash. When the active XISOSharp scope
+/// enables <c>.xbe</c> media-enable patching, the exact deterministic patch is accepted as an
+/// expected difference. Supports ISO, split ISO, CISO, CCI and ZAR on either side (CHD is
+/// verified through CHDSharp instead).
 /// </summary>
 public interface IConversionValidationService
 {

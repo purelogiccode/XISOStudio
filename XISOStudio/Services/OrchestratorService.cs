@@ -126,6 +126,7 @@ public class OrchestratorService : IOrchestratorService
     /// <param name="progress">Receives progress updates for the batch.</param>
     /// <param name="onCloudRetryRequired">Callback invoked when a cloud file cannot be read and a retry decision is needed.</param>
     /// <param name="token">Token used to cancel the batch.</param>
+    /// <param name="applyMediaPatch">Whether to apply the <c>.xbe</c> media-enable patch during conversion.</param>
     /// <returns>A task that completes when the batch conversion has finished.</returns>
     public Task ConvertAsync(
         string inputFolder,
@@ -137,7 +138,8 @@ public class OrchestratorService : IOrchestratorService
         bool searchSubfolders,
         IProgress<BatchOperationProgress> progress,
         Func<string, Task<CloudRetryResult>> onCloudRetryRequired,
-        CancellationToken token)
+        CancellationToken token,
+        bool applyMediaPatch = false)
     {
         return RunWithErrorHandlingAsync("ConvertAsync", async () =>
         {
@@ -202,7 +204,7 @@ public class OrchestratorService : IOrchestratorService
                 inputFolder);
 
             await ConvertEntriesCoreAsync(topLevelEntries, outputFolder, deleteOriginals, skipSystemUpdate,
-                checkIntegrity, outputFormat, progress, onCloudRetryRequired, token);
+                checkIntegrity, applyMediaPatch, outputFormat, progress, onCloudRetryRequired, token);
         });
     }
 
@@ -219,6 +221,7 @@ public class OrchestratorService : IOrchestratorService
     /// <param name="progress">Receives progress updates for the batch.</param>
     /// <param name="onCloudRetryRequired">Callback invoked when a cloud file cannot be read and a retry decision is needed.</param>
     /// <param name="token">Token used to cancel the batch.</param>
+    /// <param name="applyMediaPatch">Whether to apply the <c>.xbe</c> media-enable patch during conversion.</param>
     /// <returns>A task that completes when the batch conversion has finished.</returns>
     public Task ConvertFilesAsync(
         IReadOnlyList<string> files,
@@ -229,7 +232,8 @@ public class OrchestratorService : IOrchestratorService
         OutputFormat outputFormat,
         IProgress<BatchOperationProgress> progress,
         Func<string, Task<CloudRetryResult>> onCloudRetryRequired,
-        CancellationToken token)
+        CancellationToken token,
+        bool applyMediaPatch = false)
     {
         return RunWithErrorHandlingAsync("ConvertFilesAsync", async () =>
         {
@@ -244,7 +248,7 @@ public class OrchestratorService : IOrchestratorService
                 convertibleFiles.Count, outputFolder);
 
             await ConvertEntriesCoreAsync(convertibleFiles, outputFolder, deleteOriginals, skipSystemUpdate,
-                checkIntegrity, outputFormat, progress, onCloudRetryRequired, token);
+                checkIntegrity, applyMediaPatch, outputFormat, progress, onCloudRetryRequired, token);
         });
     }
 
@@ -257,6 +261,7 @@ public class OrchestratorService : IOrchestratorService
     /// <param name="deleteOriginals">Whether to delete each source file after a successful conversion.</param>
     /// <param name="skipSystemUpdate">Whether to remove the $SystemUpdate folder from the output image.</param>
     /// <param name="checkIntegrity">Whether to validate the image structure during conversion.</param>
+    /// <param name="applyMediaPatch">Whether to apply the <c>.xbe</c> media-enable patch.</param>
     /// <param name="outputFormat">The format to convert to.</param>
     /// <param name="progress">Receives progress updates for the batch.</param>
     /// <param name="onCloudRetryRequired">Callback invoked when a cloud file cannot be read and a retry decision is needed.</param>
@@ -267,6 +272,7 @@ public class OrchestratorService : IOrchestratorService
         bool deleteOriginals,
         bool skipSystemUpdate,
         bool checkIntegrity,
+        bool applyMediaPatch,
         OutputFormat outputFormat,
         IProgress<BatchOperationProgress> progress,
         Func<string, Task<CloudRetryResult>> onCloudRetryRequired,
@@ -312,14 +318,14 @@ public class OrchestratorService : IOrchestratorService
                     {
                         case ".iso" or ".xiso" or ".img":
                             var isoStatus = await ConvertFileInternalAsync(entryPath, outputFolder, deleteOriginals,
-                                context.GlobalFileIndex++, context, skipSystemUpdate, checkIntegrity, outputFormat,
-                                null, progress, onCloudRetryRequired, token);
+                                context.GlobalFileIndex++, context, skipSystemUpdate, checkIntegrity, applyMediaPatch,
+                                outputFormat, null, progress, onCloudRetryRequired, token);
                             ReportStatus(isoStatus, entryPath, progress);
                             break;
 
                         case ".zip" or ".7z" or ".rar":
                             await ProcessArchiveAsync(entryPath, outputFolder, deleteOriginals, skipSystemUpdate,
-                                checkIntegrity, outputFormat, context, tempFoldersToCleanUp, progress,
+                                checkIntegrity, applyMediaPatch, outputFormat, context, tempFoldersToCleanUp, progress,
                                 onCloudRetryRequired, token);
                             break;
 
@@ -329,7 +335,8 @@ public class OrchestratorService : IOrchestratorService
                             {
                                 var packageStatus = await ConvertFileInternalAsync(entryPath, outputFolder,
                                     deleteOriginals, context.GlobalFileIndex++, context, skipSystemUpdate,
-                                    checkIntegrity, outputFormat, null, progress, onCloudRetryRequired, token);
+                                    checkIntegrity, applyMediaPatch, outputFormat, null, progress, onCloudRetryRequired,
+                                    token);
                                 ReportStatus(packageStatus, entryPath, progress);
                             }
 
@@ -483,6 +490,7 @@ public class OrchestratorService : IOrchestratorService
     /// <param name="deleteOriginal">Whether to delete the archive after a fully successful batch.</param>
     /// <param name="skipUpdate">Whether to remove the $SystemUpdate folder from the output images.</param>
     /// <param name="checkIntegrity">Whether to validate the image structure during conversion.</param>
+    /// <param name="applyMediaPatch">Whether to apply the <c>.xbe</c> media-enable patch.</param>
     /// <param name="outputFormat">The format to convert to.</param>
     /// <param name="context">Per-batch shared state used for file indexing and output path reservation.</param>
     /// <param name="tempFolders">Temporary folders registered for cleanup after the batch.</param>
@@ -490,8 +498,8 @@ public class OrchestratorService : IOrchestratorService
     /// <param name="cloudRetry">Callback invoked when a cloud file cannot be read and a retry decision is needed.</param>
     /// <param name="token">Token used to cancel the operation.</param>
     private async Task ProcessArchiveAsync(string archivePath, string outputFolder, bool deleteOriginal,
-        bool skipUpdate, bool checkIntegrity, OutputFormat outputFormat, ProcessingContext context,
-        List<string> tempFolders, IProgress<BatchOperationProgress> progress,
+        bool skipUpdate, bool checkIntegrity, bool applyMediaPatch, OutputFormat outputFormat,
+        ProcessingContext context, List<string> tempFolders, IProgress<BatchOperationProgress> progress,
         Func<string, Task<CloudRetryResult>> cloudRetry, CancellationToken token)
     {
         string tempDir;
@@ -596,8 +604,8 @@ public class OrchestratorService : IOrchestratorService
                         : Path.GetFileNameWithoutExtension(file);
 
                     var status = await ConvertFileInternalAsync(file, outputFolder, false, context.GlobalFileIndex++,
-                        context, skipUpdate, checkIntegrity, outputFormat, outputBaseName, progress, cloudRetry,
-                        token);
+                        context, skipUpdate, checkIntegrity, applyMediaPatch, outputFormat, outputBaseName, progress,
+                        cloudRetry, token);
 
                     switch (status)
                     {
@@ -775,6 +783,7 @@ public class OrchestratorService : IOrchestratorService
     /// <param name="context">Per-batch shared state used for output path reservation.</param>
     /// <param name="skipSystemUpdate">Whether to remove the $SystemUpdate folder from the output image.</param>
     /// <param name="checkIntegrity">Whether to validate the image structure during conversion.</param>
+    /// <param name="applyMediaPatch">Whether to apply the <c>.xbe</c> media-enable patch.</param>
     /// <param name="outputFormat">The format to convert to.</param>
     /// <param name="outputBaseName">
     /// Base name (without extension) for the output file, or <c>null</c> to derive it from the
@@ -786,7 +795,8 @@ public class OrchestratorService : IOrchestratorService
     /// <returns>The outcome of the conversion.</returns>
     private async Task<FileProcessingStatus> ConvertFileInternalAsync(string inputFile, string outputFolder,
         bool deleteOriginal, int fileIndex, ProcessingContext context, bool skipSystemUpdate, bool checkIntegrity,
-        OutputFormat outputFormat, string? outputBaseName, IProgress<BatchOperationProgress> progress,
+        bool applyMediaPatch, OutputFormat outputFormat, string? outputBaseName,
+        IProgress<BatchOperationProgress> progress,
         Func<string, Task<CloudRetryResult>> onCloudRetryRequired, CancellationToken token)
     {
         var originalFileName = Path.GetFileName(inputFile);
@@ -977,9 +987,9 @@ public class OrchestratorService : IOrchestratorService
             // temporary file, but the converted result must keep the original name.
             var status = outputFormat == OutputFormat.Chd
                 ? await _chdService.ConvertIsoToChdAsync(sourcePath, outputFolder, outputFileName, skipSystemUpdate,
-                    checkIntegrity, progress, token)
+                    checkIntegrity, progress, token, applyMediaPatch)
                 : await _xisoSharpService.ConvertIsoAsync(sourcePath, outputFolder, outputFileName,
-                    outputFormat, skipSystemUpdate, checkIntegrity, progress, token);
+                    outputFormat, skipSystemUpdate, checkIntegrity, progress, token, applyMediaPatch);
 
             // Map engine results: already-optimized and skipped both count as skipped (the
             // image was not rewritten); invalid inputs pass through unchanged so the UI can

@@ -16,7 +16,7 @@ XISOSharp **repacks** the game partition into an optimized XISO:
 
 1. The XDVDFS volume descriptor is located (auto-detecting Redump/XGD partition offsets).
 2. The directory tree is read and the file data is copied into a new, tightly packed XISO.
-3. Gaps between files are removed, and the optimized tag is written so later runs can skip already-converted files.
+3. Gaps between files are removed, and the optimized tag is written so later runs can detect already-converted files and skip them when no rewrite is needed.
 
 ## What Gets Removed
 
@@ -41,10 +41,11 @@ XISOSharp Output:
 - **Smallest output size** — files are packed tightly, with video partition and padding removed.
 - **No external tools** — the conversion engines (XISOSharp and CHDSharp) ship inside the application.
 - **Redump-aware** — automatically detects XGD1/XGD2/XGD3 and hybrid partition offsets.
-- **Already-optimized files are skipped** — images carrying the optimized tag are not converted again.
-- **Optional `$SystemUpdate` skipping** for extra space savings — also honored for already-optimized inputs written as CSO/CHD (they are rewritten through the filter before packing).
-- **Optional output integrity check** — the new XISO is structurally audited, then every non-CHD output is compared with its source (file paths, sizes and per-file SHA-256 hashes). A deliberate `$SystemUpdate` removal is not counted as a mismatch.
-- **Lossless file data** - `.xbe` files are copied byte-for-byte; the library's optional media-enable patch is disabled for every conversion, decompression, repair and salvage operation so Redump-style sources are preserved and checksum validation stays exact.
+- **Already-optimized files are skipped** - images carrying the optimized tag are not converted again for XISO output unless `$SystemUpdate` removal or the `.xbe` media-enable patch requires a rewrite.
+- **Optional `$SystemUpdate` skipping** for extra space savings - also honored for already-optimized inputs written as CSO/CCI/CHD or ZAR (they are rewritten through the filter before packing).
+- **Configurable `.xbe` media-enable patch** - enabled by default, matching extract-xiso. Only `.xbe` files containing the exact 8-byte media-check pattern (`E8 CA FD FF FF 85 C0 7D`) are changed, with the final byte rewritten from `7D` to `EB`; Xbox 360 `.xex` files and `.xbe` files without the pattern are untouched. Uncheck **Apply XBE media-enable patch** for byte-identical output.
+- **Optional output integrity check** - the new XISO is structurally audited, then every non-CHD output is compared with its source (file paths, sizes and per-file SHA-256 hashes). A deliberate `$SystemUpdate` removal is not counted as a mismatch, and when the media-enable patch is enabled the exact deterministic `.xbe` patch is accepted as expected while every other difference still fails.
+- **Decompression, salvage and repair stay byte-preserving** - the media-enable patch applies only to conversion; those operations never rewrite `.xbe` files.
 - Integrated with the application's progress reporting, cancellation, and disk monitoring.
 
 ## Output Formats
@@ -53,17 +54,25 @@ The Convert tab can produce five output formats from the same optimized packing 
 
 | Format | Extension | Description |
 |:---|:---|:---|
-| **XISO** (default) | `.iso` | Optimized, tightly packed XISO image. Already-optimized inputs are skipped. |
+| **XISO** (default) | `.iso` | Optimized, tightly packed XISO image. Already-optimized inputs are skipped unless `$SystemUpdate` removal or the XBE media-enable patch requires a rewrite. |
 | **ZAR** | `.zar` | ZArchive: the game-partition file tree packed with pure-C# zstd (level 6, 64 KiB blocks, raw fallback for incompressible blocks). Byte-compatible with `zarchive.exe`/xboxkit, and Xenia canary loads it directly. |
 | **CSO** | `.cso` | CISO v2 (LZ4, byte-identical to `xdvdfs compress`), written as a single file. Redump/non-optimized inputs are first repacked to a temporary optimized XISO, then compressed. |
 | **CCI** | `.cci` | CCI/CCIM (LZ4 levels 1–9, level 9 by default), written as a single file. Redump/non-optimized inputs are first repacked to a temporary optimized XISO, then compressed. |
 | **CHD** | `.chd` | CHD v5 (Compressed Hunks of Data) written by CHDSharp with the chdman `createdvd` preset: 4096-byte hunks, 2048-byte units, and the `lzma,zlib,huff,flac` codec list. Redump/non-optimized inputs are first repacked to a temporary optimized XISO, then encoded with the `DVD ` metadata tag; the output is deep-verified against every hunk checksum. |
 
 **Skip $SystemUpdate** applies to all five formats: XISO, CSO, CCI, and CHD omit the folder during
-the rewrite, and ZAR excludes it from the archive tree. **Check Output Integrity** deep-verifies the
-newly created CHD (all hunks and hashes); for XISO, CSO, CCI and ZAR it audits the output and then
-compares the output file tree with the source (paths, sizes and optional SHA-256 checksums) through
-`XisoValidator`. A deliberately removed `$SystemUpdate` folder is ignored during that comparison.
+the rewrite, and ZAR excludes it from the archive tree. **Apply XBE media-enable patch** also applies
+to all five formats: XISO rewrites patch qualifying `.xbe` files directly, while CSO, CCI, CHD and
+ZAR prepare a patched temporary optimized XISO first when the source would otherwise be streamed or
+packed directly. **Check Output Integrity** deep-verifies the newly created CHD (all hunks and
+hashes); for XISO, CSO, CCI and ZAR it audits the output and then compares the output file tree with
+the source (paths, sizes and optional SHA-256 checksums) through `XisoValidator`. A deliberately
+removed `$SystemUpdate` folder is ignored during that comparison, and the exact media-enable patch is
+accepted while that option is enabled; with the option off, `.xbe` checksums must match byte-for-byte.
+
+The media-enable patch is the standard extract-xiso/XISOSharp behavior for helping games pass media
+checks when run from HDD on modded or softmod Xbox consoles. Emulators generally do not require it,
+and leaving the option unchecked preserves the original executable bytes for strict archival use.
 
 ## Decompression
 

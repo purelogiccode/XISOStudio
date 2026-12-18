@@ -7,8 +7,9 @@ namespace XISOStudio.Services;
 
 /// <summary>
 /// Compares a converted image against its source through <see cref="XisoValidator"/> and
-/// applies the application's one deliberate transformation: a removed <c>$SystemUpdate</c>
-/// folder must not count as a missing-file failure.
+/// applies the application's deliberate transformations: a removed <c>$SystemUpdate</c>
+/// folder must not count as a missing-file failure, and the exact <c>.xbe</c> media-enable
+/// patch is accepted while the active <see cref="XisoLibraryScope"/> enables it.
 /// </summary>
 public sealed class ConversionValidationService : IConversionValidationService
 {

@@ -77,7 +77,7 @@ Once an input folder is chosen, the **Select Files to Convert** list is filled w
 
 All conversion is performed in-process by the **[XISOSharp](https://github.com/purelogiccode/XISOSharp)** library, with **[CHDSharp](https://github.com/purelogiccode/CHDSharp)** handling CHD encoding — there is no external tool. Choose the **Output Format** in the Options panel:
 
-- **XISO** (default) — tightly packed, optimized XISO (`.iso`); images that already carry the optimized tag are skipped automatically.
+- **XISO** (default) - tightly packed, optimized XISO (`.iso`); images that already carry the optimized tag are skipped automatically unless **Skip $SystemUpdate** or **Apply XBE media-enable patch** requires a rewrite.
 - **ZAR** — ZArchive (`.zar`, zstd) for direct use in Xenia canary.
 - **CSO** — compressed ISO (`.cso`, CISO v2/LZ4), compatible with the xdvdfs ecosystem.
 - **CCI** — CCI/CCIM (`.cci`, LZ4 level 9 by default), written as a single file.
@@ -90,9 +90,10 @@ See the [Conversion Methods](Conversion-Methods.md) page for details.
 | Option | Behavior when enabled |
 |:---|:---|
 | **Output Format** | Produces `.iso` (optimized XISO), `.zar` (ZArchive/zstd), `.cso` (CISO v2/LZ4), `.cci` (CCI/CCIM), or `.chd` (CHD v5, chdman `createdvd` preset). |
-| **Skip $SystemUpdate** | Excludes the `$SystemUpdate` folder from the output for extra space savings (~100–300 MB). |
+| **Skip $SystemUpdate** | Excludes the `$SystemUpdate` folder from the output for extra space savings (~100-300 MB). |
+| **Apply XBE media-enable patch** | **Checked by default** (extract-xiso-compatible). Changes one byte (`7D` → `EB`) in `.xbe` files containing the exact 8-byte media-check pattern so games can run from HDD on modded/softmod Xbox; `.xex` files, `.xbe` files without the pattern, and already-patched files are untouched. Emulators do not need it; uncheck for byte-identical archival output. Applies to every output format. |
 | **Delete Originals** | Replaces each input file with its converted version. Deletion happens **only after** the output has been produced and verified. An archive is kept when any entry was skipped or any extracted image was not converted. |
-| **Check Output Integrity** | Audits each new XISO, then compares the output against the source (paths, sizes and per-file SHA-256 hashes) for XISO/CSO/CCI/ZAR; a deliberately removed `$SystemUpdate` folder is ignored. CHD is deep-verified (every hunk and hash). |
+| **Check Output Integrity** | Audits each new XISO, then compares the output against the source (paths, sizes and per-file SHA-256 hashes) for XISO/CSO/CCI/ZAR; a deliberately removed `$SystemUpdate` folder is ignored, and the exact deterministic `.xbe` media-enable patch is accepted while that option is enabled (with the patch off, `.xbe` bytes must match exactly). CHD is deep-verified (every hunk and hash). |
 | **Search Subfolders** | Includes files found in subdirectories of the input folder in the list. |
 
 ### 5. Start, Monitor, Cancel

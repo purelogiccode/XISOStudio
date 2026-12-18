@@ -52,6 +52,40 @@ public sealed class XisoLibraryScopeTests
     }
 
     [Fact]
+    public void EnterAppliesRequestedMediaEnableAndRestoresOuterValue()
+    {
+        var previousMediaEnable = Logger.MediaEnable;
+        var previousRemoveSystemUpdate = Logger.RemoveSystemUpdate;
+
+        try
+        {
+            Logger.MediaEnable = false;
+            Logger.RemoveSystemUpdate = false;
+
+            using (XisoLibraryScope.Enter(mediaEnable: true))
+            {
+                Assert.True(Logger.MediaEnable);
+
+                using (XisoLibraryScope.Enter(removeSystemUpdate: true, mediaEnable: false))
+                {
+                    Assert.False(Logger.MediaEnable);
+                    Assert.True(Logger.RemoveSystemUpdate);
+                }
+
+                Assert.True(Logger.MediaEnable);
+                Assert.False(Logger.RemoveSystemUpdate);
+            }
+
+            Assert.False(Logger.MediaEnable);
+        }
+        finally
+        {
+            Logger.MediaEnable = previousMediaEnable;
+            Logger.RemoveSystemUpdate = previousRemoveSystemUpdate;
+        }
+    }
+
+    [Fact]
     public async Task NestedScopeAcrossAwaitDoesNotDeadlock()
     {
         var previousMediaEnable = Logger.MediaEnable;

@@ -550,7 +550,8 @@ public sealed class XisoSharpServiceTests : IDisposable
         return isoPath;
     }
 
-    private string CreateXisoWithUnpatchedMediaEnableXbe(string name, bool includeSystemUpdate = false)
+    private string CreateXisoWithUnpatchedMediaEnableXbe(string name, bool includeSystemUpdate = false,
+        bool optimized = false)
     {
         var sourceDir = Path.Combine(_tempRoot, "source-media-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(sourceDir);
@@ -567,7 +568,7 @@ public sealed class XisoSharpServiceTests : IDisposable
             Assert.Equal(0, XisoWriter.PackFromDirectory(sourceDir, isoPath));
         }
 
-        RemoveOptimizedTag(isoPath);
+        if (!optimized) RemoveOptimizedTag(isoPath);
         return isoPath;
     }
 
@@ -578,6 +579,13 @@ public sealed class XisoSharpServiceTests : IDisposable
         var xbe = new byte[8192];
         "XBEH"u8.CopyTo(xbe);
         pattern.CopyTo(xbe, 0x100);
+        return xbe;
+    }
+
+    private static byte[] CreatePatchedXbeWithMediaEnablePattern()
+    {
+        var xbe = CreateXbeWithMediaEnablePattern();
+        xbe[0x100 + 7] = 0xEB;
         return xbe;
     }
 
@@ -1123,8 +1131,8 @@ public sealed class XisoSharpServiceTests : IDisposable
     public async Task ConversionDoesNotApplyXbeMediaEnablePatch(OutputFormat format)
     {
         // Real Redump images contain .xbe files matching XISOSharp's media-enable pattern.
-        // XISO Studio must preserve those bytes: patching them makes conversion validation
-        // report ChecksumMismatch on otherwise identical files and alters the source data.
+        // With the option disabled (the engine default), conversion must preserve those bytes
+        // so strict archival output and checksum validation stay exact.
         var isoPath = CreateXisoWithUnpatchedMediaEnableXbe($"media-{format}.iso");
         var sourceHash = XisoReader.ComputeFileHash(isoPath, "/default.xbe", HashAlgorithmName.SHA256);
         var service = CreateService();
@@ -1160,6 +1168,87 @@ public sealed class XisoSharpServiceTests : IDisposable
         Assert.Equal(FileProcessingStatus.Converted, status);
         var outputPath = Path.Combine(outputFolder, "media-su.iso");
         Assert.Equal(sourceHash, XisoReader.ComputeFileHash(outputPath, "/default.xbe", HashAlgorithmName.SHA256));
+    }
+
+    [Theory]
+    [InlineData(OutputFormat.Xiso)]
+    [InlineData(OutputFormat.Cso)]
+    [InlineData(OutputFormat.Cci)]
+    [InlineData(OutputFormat.Zar)]
+    public async Task ConversionAppliesXbeMediaEnablePatchWhenRequested(OutputFormat format)
+    {
+        // Use an already-optimized source so XISO output cannot skip conversion and
+        // CSO/CCI/ZAR must prepare a patched temporary XISO before encoding/streaming.
+        var isoPath = CreateXisoWithUnpatchedMediaEnableXbe($"patch-{format}.iso", optimized: true);
+        Assert.True(XisoReader.IsOptimizedImage(isoPath));
+        var service = CreateService();
+        var outputFolder = Path.Combine(_tempRoot, "patch-out-" + format);
+        var extension = format switch
+        {
+            OutputFormat.Xiso => "iso",
+            OutputFormat.Cso => "cso",
+            OutputFormat.Cci => "cci",
+            OutputFormat.Zar => "zar",
+            _ => throw new ArgumentOutOfRangeException(nameof(format), format, null)
+        };
+        var outputPath = Path.Combine(outputFolder, "game." + extension);
+
+        var status = await service.ConvertIsoAsync(isoPath, outputFolder, "game." + extension, format, false, true,
+            new CollectingProgress(), CancellationToken.None, applyMediaPatch: true);
+
+        Assert.Equal(FileProcessingStatus.Converted, status);
+        Assert.True(File.Exists(outputPath));
+
+        var extractedPath = Path.Combine(_tempRoot, "patch-out-" + format + ".xbe");
+        using (var explorer = ImageExplorerFactory.Open(outputPath))
+        {
+            explorer.CopyOut("/default.xbe", extractedPath);
+        }
+
+        Assert.Equal(CreatePatchedXbeWithMediaEnablePattern(), await File.ReadAllBytesAsync(extractedPath));
+    }
+
+    [Fact]
+    public async Task XisoSkipSystemUpdateWithIntegrityCheckAppliesXbeMediaEnablePatch()
+    {
+        var isoPath = CreateXisoWithUnpatchedMediaEnableXbe("media-su-patch.iso", includeSystemUpdate: true);
+        var service = CreateService();
+        var outputFolder = Path.Combine(_tempRoot, "out-media-su-patch");
+
+        var status = await service.ConvertIsoAsync(isoPath, outputFolder, "media-su-patch.iso", OutputFormat.Xiso,
+            true, true, new CollectingProgress(), CancellationToken.None, applyMediaPatch: true);
+
+        Assert.Equal(FileProcessingStatus.Converted, status);
+        var outputPath = Path.Combine(outputFolder, "media-su-patch.iso");
+        var extractedPath = Path.Combine(_tempRoot, "media-su-patch.xbe");
+        using (var explorer = ImageExplorerFactory.Open(outputPath))
+        {
+            explorer.CopyOut("/default.xbe", extractedPath);
+            Assert.Contains(explorer.ListChildren("/"), static e =>
+                e.Name.Equals("default.xbe", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(explorer.ListChildren("/"), static e =>
+                e.Name.Equals("$SystemUpdate", StringComparison.OrdinalIgnoreCase));
+        }
+
+        Assert.Equal(CreatePatchedXbeWithMediaEnablePattern(), await File.ReadAllBytesAsync(extractedPath));
+    }
+
+    [Fact]
+    public async Task ZarOutputWithSkipSystemUpdateAndMediaPatchStripsUpdateAndPatchesXbe()
+    {
+        var isoPath = CreateXisoWithUnpatchedMediaEnableXbe("media-su-zar-patch.iso", includeSystemUpdate: true);
+        var service = CreateService();
+        var outputFolder = Path.Combine(_tempRoot, "out-media-su-zar-patch");
+
+        var status = await service.ConvertIsoAsync(isoPath, outputFolder, "media-su-zar-patch.zar", OutputFormat.Zar,
+            true, true, new CollectingProgress(), CancellationToken.None, applyMediaPatch: true);
+
+        Assert.Equal(FileProcessingStatus.Converted, status);
+        var extractDir = Path.Combine(_tempRoot, "media-su-zar-patch-out");
+        ZArchiveTool.Extract(Path.Combine(outputFolder, "media-su-zar-patch.zar"), extractDir);
+        Assert.Equal(CreatePatchedXbeWithMediaEnablePattern(),
+            await File.ReadAllBytesAsync(Path.Combine(extractDir, "default.xbe")));
+        Assert.False(Directory.Exists(Path.Combine(extractDir, "$SystemUpdate")));
     }
 
     [Fact]
