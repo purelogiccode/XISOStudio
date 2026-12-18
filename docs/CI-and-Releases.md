@@ -80,9 +80,12 @@ XISOStudio-<version>-linux-arm64.AppImage
 XISOStudio-<version>-macos-arm64.dmg
 ```
 
-The application does not download a specific asset; `UpdateChecker` reads the latest release tag,
-extracts the numeric version, and offers the release page. Keeping the `MAJOR.MINOR.PATCH` part of the
-tag intact is therefore what makes the in-app update check work.
+`UpdateChecker` reads the latest release tag, extracts the numeric version, and compares it with the
+running version. When a newer release exists, `UpdateService` downloads the matching asset for the
+running platform/architecture and verifies it against `SHA256SUMS.txt` before installing it in place;
+if automatic installation is unavailable it offers the release page instead. Keeping the
+`MAJOR.MINOR.PATCH` tag format, the asset naming pattern above, and the `SHA256SUMS.txt` entry for
+each package intact is therefore what makes the in-app updater work.
 
 ### Package contents
 
@@ -168,7 +171,9 @@ absent, the sync step is skipped with a notice.
 - **Windows:** install the MSI on x64 and ARM64, verify shortcuts and uninstall.
 - **Linux:** run the AppImage and the extracted tarball on x64 and ARM64.
 - **macOS:** mount the DMG, copy the app to Applications, and launch it.
-- **Update check:** launching the previous version should offer the new release page.
+- **Update check:** launching the previous version should offer to download and install the new
+  release automatically (or open the release page when in-place updating is unavailable); verify the
+  `SHA256SUMS.txt` verification and restart flow on each package type when possible.
 - **Wiki:** `Home.md` shows the new version.
 - **Pages:** <https://purelogiccode.github.io/XISOStudio/> shows the new version on the home page.
 

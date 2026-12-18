@@ -111,19 +111,36 @@ Alternatively, some releases may be published as self-contained builds that bund
 On first start the application:
 
 1. **Cleans orphaned temporary folders** left behind by previous sessions or crashes (see [Safety & Reliability](#safety-and-reliability) below).
-2. Sends an **anonymous usage statistic** ping and, when enabled by the user, checks for a **newer version** on GitHub. If a new release exists, the application offers to open the download page. This can be declined; no personal data is collected.
+2. Sends an **anonymous usage statistic** ping and checks for a **newer version** on GitHub. If a new release exists and can be installed automatically, the application offers to download, verify, install and restart; otherwise it offers to open the release page. This can be declined; no personal data is collected.
 3. Opens the main window with the **Convert** tab active.
 
 ---
 
 ## Upgrading
 
+XISO Studio checks GitHub for a newer release at startup. When the update can be installed
+automatically it offers **Download and install it now?**; after confirmation it downloads the
+package for your platform, verifies its SHA-256 checksum, closes, replaces the application files
+and restarts.
+
+- **Windows ZIP:** the extracted folder is updated in place.
+- **Windows MSI:** the new MSI is installed with Windows Installer (Windows may ask for administrator permission).
+- **Linux AppImage:** the `.AppImage` file is replaced atomically (its folder must be writable).
+- **Linux tar.gz:** the extracted folder is updated in place.
+- **macOS:** the `XISO Studio.app` bundle is replaced from the new DMG (the containing folder must be writable).
+
+If automatic updating is not supported for the current layout (for example a read-only folder or a
+non-published development build) or a download fails, the app offers to open the release page for a
+manual update instead:
+
 - **Windows MSI:** install the new MSI; the previous version is upgraded and removed automatically.
 - **Windows ZIP / Linux tar.gz:** close the app and replace the extracted folder.
 - **Linux AppImage:** replace the old `.AppImage` file.
 - **macOS:** open the DMG and drag the new **XISO Studio** into Applications, replacing the old copy.
 
-Your settings are not stored in the application folder, so replacing it is always safe.
+Your settings are not stored in the application folder, so replacing it is always safe. Update
+packages are staged under the per-user application-data folder (`XISOStudio/updates`) and old
+working folders are cleaned automatically.
 
 ---
 
@@ -145,7 +162,9 @@ settings under the user profile.
 The installation is designed to be safe for long batch jobs:
 
 - **Atomic operations** — converted files are verified before originals are deleted (when *Replace Originals* is enabled).
-- **Automatic cleanup** — orphaned temporary files from interrupted jobs are removed at startup.
+- **Automatic cleanup** - orphaned temporary files from interrupted jobs are removed at startup.
+- **Verified automatic updates** - update packages are downloaded over HTTPS from the GitHub release
+  and verified against the published `SHA256SUMS.txt` before anything is replaced.
 - **Fallback temp drives** — when the system temp drive lacks space for archive extraction, alternative local drives are used automatically.
 - **Network resilience** — UNC paths and mapped drives are supported on Windows with automatic retry logic for transient failures.
 - **Cloud-aware** — files stored in OneDrive or similar sync folders are handled with exponential-backoff retries while they hydrate.

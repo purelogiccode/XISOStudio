@@ -1,3 +1,5 @@
+using XISOStudio.Models;
+
 namespace XISOStudio.Interfaces;
 
 /// <summary>
@@ -22,4 +24,15 @@ public interface IUpdateChecker
     /// </remarks>
     Task<(bool CheckSucceeded, bool IsNewVersionAvailable, string? LatestVersion, string? DownloadUrl)>
         CheckForUpdateAsync();
+
+    /// <summary>
+    /// Queries the latest GitHub release and returns its version, release page and downloadable
+    /// assets when a newer version exists.
+    /// </summary>
+    /// <param name="cancellationToken">Token that cancels the request.</param>
+    /// <returns>
+    /// A result containing whether the check succeeded and the available update, if any.
+    /// Failures are logged at Information and reported with <c>CheckSucceeded = false</c>.
+    /// </returns>
+    Task<UpdateCheckResult> CheckForUpdateWithDetailsAsync(CancellationToken cancellationToken = default);
 }

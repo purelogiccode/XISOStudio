@@ -350,7 +350,33 @@ It sends an anonymous usage ping and, for warnings and errors, an automatic bug 
 Warnings and errors are reported automatically with environment and exception details. For anything else, open an issue at <https://github.com/purelogiccode/XISOStudio/issues> and include the relevant lines from the log pane or the log file (under the per-user application-data folder, see above).
 
 **Where do I download new versions?**
-From the [Releases](https://github.com/purelogiccode/XISOStudio/releases) page. The application checks for updates automatically and offers to open the page when a new version exists.
+From the [Releases](https://github.com/purelogiccode/XISOStudio/releases) page, or let the application update itself. At startup it checks for a newer version and, when supported for the current installation, offers to download, verify and install it automatically and restart. When automatic updating is unavailable it offers to open the release page instead.
+
+**Automatic update did not start or failed**
+
+Automatic updating installs the matching release package in place after verifying its SHA-256
+checksum. When it cannot run, the app still offers to open the release page for a manual update.
+Common reasons and fixes:
+
+- **Read-only installation folder** - a portable ZIP/tar.gz or AppImage folder that the current user
+  cannot write to cannot be replaced in place. Move the application to a writable folder (for example
+  your home folder) or update manually from the release page. On macOS the folder containing
+  `XISO Studio.app` (usually `/Applications`) must be writable.
+- **Windows MSI** - the downloaded MSI is started with Windows Installer and may show a User Account
+  Control prompt. Confirm it to finish the upgrade; if it is canceled, the previous version is
+  relaunched.
+- **Offline, timeout or HTTP error** - the update check or download failed; check your connection and
+  restart the app to try again. Failures are logged at Information and are not sent as bug reports.
+- **Checksum or package validation failed** - the download was incomplete, corrupted, or the release
+  does not publish a valid `SHA256SUMS.txt` entry. The staged files are deleted; retry later or use
+  the release page.
+- **Cancel was clicked or the window was closed** - the download is canceled and the app stays on
+  the current version (closing the window during a download cancels it and exits).
+- **Development build** - automatic installation is only available for published single-file
+  builds (`XISOStudio.exe` / `XISOStudio`), not for `dotnet run` or framework-dependent folder builds.
+- Update staging folders live under the per-user application-data folder (`XISOStudio/updates`) and
+  are cleaned automatically after two days. Check the log file for lines starting with
+  `Automatic update` or `Update helper` for details.
 
 **Is there an installer?**
 Yes. Windows x64/ARM64 have MSI installers alongside the portable ZIPs; Linux has AppImages alongside the portable tar.gz packages; macOS ships a DMG with a `XISO Studio.app` bundle. See [Installation](Installation.md).

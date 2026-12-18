@@ -21,7 +21,7 @@ CSharp_XISOStudio.sln
 │   ├── MainWindow.ConversionAndTesting.cs   Convert/Test workflows (UI layer)
 │   ├── MainWindow.FileSelection.cs      Folder scanning + selectable file lists (UI layer)
 │   ├── MainWindow.XIsoExplorerLogic.cs  Explorer workflows (UI layer)
-│   ├── MainWindow.CheckForUpdatesAsync.cs   Update check integration
+│   ├── MainWindow.CheckForUpdatesAsync.cs   Automatic update check, progress and restart
 │   ├── MainWindow.UIHelpersAndWindowEvents.cs  UI helpers, links, window events
 │   ├── AboutWindow.axaml(.cs)           About dialog
 │   ├── Dialogs/                         MessageBoxWindow (cross-platform modal dialogs)
@@ -54,7 +54,12 @@ CSharp_XISOStudio.sln
 │       ├── UiLogSink.cs                 Serilog sink: on-screen log pane
 │       ├── SynchronousProgress.cs       In-order IProgress adapter for library progress callbacks
 │       ├── StatsService.cs              Anonymous usage statistics client
-│       ├── UpdateChecker.cs             GitHub release update checks
+│       ├── UpdateChecker.cs             GitHub release update checks and asset metadata
+       UpdateService.cs             Downloads, verifies (SHA-256) and stages automatic updates
+       UpdateApplier.cs             Detached --apply-update helper that replaces files and relaunches
+       UpdateEnvironment.cs         Platform/architecture/installation-layout detection for updates
+       UpdatePackageExtractor.cs    Safe ZIP and tar.gz payload extraction
+       UpdateManifest.cs            Serialized instructions passed to the update helper
 │       └── ...                          Formatting, path helpers, etc.
 └── XISOStudio.Tests/         xUnit + Moq test suite
 ```
@@ -83,7 +88,8 @@ The bundled 7-Zip CLI fallback (`7za.exe`/`7za_arm64.exe` on Windows, `7zz_linux
 | `IFileMover` | Transient | Move/copy operations with retry + backoff |
 | `IBugReportService` | Singleton | Sends exception reports to the developer endpoint |
 | `IStatsService` | Singleton | Anonymous usage statistics |
-| `IUpdateChecker` | Singleton | Queries the GitHub releases API |
+| `IUpdateChecker` | Singleton | Queries the GitHub releases API (version and downloadable assets) |
+| `IUpdateService` | Singleton | Selects the platform package, downloads and verifies SHA-256, stages the payload and starts the detached update helper |
 | `IMessageBoxService`, `IUrlOpener`, `IScreenshotService` | Singleton | UI-adjacent helpers kept testable |
 
 HTTP clients are created through `IHttpClientFactory` with named clients and pooled-connection handlers.
@@ -189,6 +195,35 @@ Three layers of defense:
 2. **Per-operation catches** translate known failure classes (disk full, access denied, FAT32 limits, locked files, invalid images, missing engine assemblies, vanished source paths) into user-facing messages and log at an appropriate level.
 3. **Automatic bug reports** are sent by the Serilog `BugReportSink` for Warning+ events, with complete environment, error, and exception sections; expected environmental errors stay at Information level and are shown to the user instead.
 
+## Automatic Update Pipeline
+
+At startup `MainWindow.CheckForUpdatesAsync` calls `IUpdateChecker.CheckForUpdateWithDetailsAsync`
+(GitHub `/releases/latest`); the numeric version extracted from the release tag is compared with the
+running assembly version. When newer, `IUpdateService.CanAutoUpdate` selects the package for the
+running OS/architecture and installation layout:
+
+- Windows writable folder -> portable `.zip`; otherwise `.msi`
+- Linux started from an AppImage (`APPIMAGE`) -> `.AppImage`; otherwise portable `.tar.gz`
+- macOS app bundle -> `.dmg`
+
+If automatic updating is unavailable (unsupported platform/architecture, non-single-file development
+build, read-only target folder, missing asset, or missing/unsafe `SHA256SUMS.txt`), the UI offers the
+release page. Otherwise, after confirmation, `DownloadAndLaunchInstallerAsync`:
+
+1. downloads `SHA256SUMS.txt` and the RID package over HTTPS from `github.com`,
+2. verifies the package size and SHA-256 hash while streaming the download to
+   `<LocalAppData>/XISOStudio/updates/v<version>-<guid>/`,
+3. safely extracts ZIP/tar.gz payloads (rejecting traversal, links and device entries), stages an
+   AppImage copy beside the target, or keeps the downloaded MSI/DMG; writes `update.json`,
+4. copies the running single-file executable into the update folder as the detached helper and starts
+   it with `--apply-update <manifest>`.
+
+`Program.Main` intercepts `--apply-update`, runs `UpdateApplier` before initializing Avalonia, waits
+for the old process to exit, then applies the plan (copying files atomically, replacing the AppImage,
+running `msiexec /passive` with elevation, or mounting the DMG with `hdiutil`/`ditto`) and relaunches
+the new version. `UpdateException` and environment failures are logged at Information and fall back to
+a manual release-page download; no update failure generates a bug report.
+
 ## Models
 
 | Model | Purpose |
@@ -199,19 +234,22 @@ Three layers of defense:
 | `IsoTestResultStatus` | Test-view outcome states |
 | `ImageEntry` | One file/directory inside an image or archive (name, path, size, type) |
 | `XisoExplorerItem` | Row model for the explorer list (wraps an `ImageEntry`) |
-| `GitHubReleaseInfo` | Deserialized GitHub release payload |
+| `GitHubReleaseInfo` / `GitHubReleaseAsset` | Deserialized GitHub release payload and downloadable assets |
+| `AvailableUpdate` / `UpdateCheckResult` | Detected newer release with its assets and check outcome |
+| `UpdateProgress` | Download/preparation progress snapshot (status, bytes, percentage) |
+| `UpdateException` | Expected update failure with a user-actionable message |
 | `CloudRetryResult` | Result of a cloud-hydration retry |
 
 ## Testing
 
 The `XISOStudio.Tests` project (xUnit, Moq) covers models, services, and helper utilities with
-**1,764 tests**:
+**1,810 tests**:
 
 ```bash
 dotnet test CSharp_XISOStudio.sln
 ```
 
-The suite includes service tests (e.g., `OrchestratorServiceTests`, `FileExtractorServiceTests`, `XisoSharpServiceTests`, `XisoIntegrityServiceTests`, `ImageConversionServiceTests`, `ConversionValidationServiceTests`, `ImageHashServiceTests`, `XisoRecoveryServiceTests`, `XisoSplitServiceTests`) plus model and helper coverage. Tests run
+The suite includes service tests (e.g., `OrchestratorServiceTests`, `FileExtractorServiceTests`, `XisoSharpServiceTests`, `XisoIntegrityServiceTests`, `ImageConversionServiceTests`, `ConversionValidationServiceTests`, `ImageHashServiceTests`, `XisoRecoveryServiceTests`, `XisoSplitServiceTests`, `UpdateCheckerTests`, `UpdateServiceTests`, `UpdateApplierTests`) plus model and helper coverage. Tests run
 sequentially (`CollectionBehavior(DisableTestParallelization = true)`) because XISOSharp uses
 process-wide static state and the process working directory during extract/pack. Analyzers
 (Meziantou, Roslynator) enforce code quality on both projects.

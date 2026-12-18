@@ -315,6 +315,9 @@ public class App : Application
         services.AddHttpClient("UpdateChecker")
             .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler
                 { PooledConnectionLifetime = TimeSpan.FromMinutes(10) });
+        services.AddHttpClient("UpdateDownloader", static client => client.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler
+                { PooledConnectionLifetime = TimeSpan.FromMinutes(10) });
 
         // Serilog is the single logging pipeline: services receive Serilog.ILogger and
         // warning-or-higher events are forwarded to the Bug Report API by the sink.
@@ -336,6 +339,12 @@ public class App : Application
         {
             var httpClientFactory = provider.GetRequiredService<IHttpClientFactory>();
             return new UpdateChecker(httpClientFactory.CreateClient("UpdateChecker"),
+                provider.GetRequiredService<ILogger>());
+        });
+        services.AddSingleton<IUpdateService>(static provider =>
+        {
+            var httpClientFactory = provider.GetRequiredService<IHttpClientFactory>();
+            return new UpdateService(httpClientFactory.CreateClient("UpdateDownloader"),
                 provider.GetRequiredService<ILogger>());
         });
         services.AddSingleton<IDiskMonitorService, DiskMonitorService>();

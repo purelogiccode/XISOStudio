@@ -24,7 +24,7 @@
 [![Powered by ZArchiveSharp](https://img.shields.io/badge/Powered%20by-ZArchiveSharp-8A2BE2.svg)](https://github.com/purelogiccode/ZArchiveSharp)
 [![Powered by SharpCompress](https://img.shields.io/badge/Powered%20by-SharpCompress-8A2BE2.svg)](https://github.com/adamhathcock/sharpcompress)
 [![Formats](https://img.shields.io/badge/formats-ISO%20%7C%20XISO%20%7C%20ZAR%20%7C%20CSO%20%7C%20CCI%20%7C%20CHD%20%7C%20GOD-orange.svg)](#supported-formats)
-[![Tests](https://img.shields.io/badge/tests-1764%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-1810%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
 [![Code analyzers](https://img.shields.io/badge/analyzers-Meziantou%20%7C%20Roslynator-blueviolet)](docs/Architecture.md)
 [![Made with C#](https://img.shields.io/badge/Made%20with-C%23-239120.svg?logo=csharp&logoColor=white)](https://dotnet.microsoft.com/languages/csharp)
 [![Nullable](https://img.shields.io/badge/nullable-enabled-blue.svg)](https://learn.microsoft.com/dotnet/csharp/nullable-references)
@@ -266,6 +266,7 @@ Read the full [What's New](WhatsNew.md) or browse the [Release Notes](docs/Relea
 - **Real-time Statistics**: Track success/fail counts, elapsed time, and processed files
 - **Disk Monitor**: Live monitoring of read/write speeds and drive activity to identify hardware bottlenecks (Windows performance counters; shows N/A on Linux/macOS)
 - **Cloud-Aware**: Automatic detection and handling of cloud-stored files (e.g., OneDrive)
+- **Automatic Updates**: Checks GitHub at startup, downloads the matching package, verifies its SHA-256 checksum, installs it in place after exit and restarts (portable ZIP/tar.gz, MSI, AppImage and macOS app bundle), with release-page fallback
 - **Structured Logging**: [Serilog](https://serilog.net/) pipeline with an on-screen viewer, a rolling daily log file, and automatic bug-report forwarding for Warning-or-higher events
 
 ---
@@ -407,6 +408,7 @@ For a deep dive into the XDVDFS format, binary file structures, and the conversi
 - **Cloud-Aware Retry**: Automatic retries with exponential backoff for cloud-synced files (OneDrive, etc.)
 - **Encrypted Archive Handling**: Gracefully detects password-protected and encrypted archives, providing clear user guidance instead of cryptic errors
 - **Process Isolation**: The 7-Zip CLI fallback for archive extraction runs in an isolated process with cancellation support
+- **Verified Automatic Updates**: Release packages are downloaded over HTTPS and checked against the published `SHA256SUMS.txt`; a detached helper waits for the app to exit, replaces the files and restarts, or offers the release page when in-place updating is unavailable
 
 ---
 

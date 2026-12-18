@@ -52,12 +52,21 @@ public partial class UpdateChecker : IUpdateChecker
     public async Task<(bool CheckSucceeded, bool IsNewVersionAvailable, string? LatestVersion, string? DownloadUrl)>
         CheckForUpdateAsync()
     {
+        var result = await CheckForUpdateWithDetailsAsync().ConfigureAwait(false);
+        return (result.CheckSucceeded, result.Update is not null, result.Update?.Version, result.Update?.ReleaseUrl);
+    }
+
+    /// <inheritdoc/>
+    public async Task<UpdateCheckResult> CheckForUpdateWithDetailsAsync(
+        CancellationToken cancellationToken = default)
+    {
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, GitHubApiUrl);
             request.Headers.UserAgent.Add(new ProductInfoHeaderValue("XISOStudio", _currentVersion));
 
-            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
             using var response = await _httpClient.SendAsync(request, timeoutCts.Token).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             var responseBody = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
@@ -65,13 +74,13 @@ public partial class UpdateChecker : IUpdateChecker
 
             if (releaseInfo?.TagName is null || releaseInfo.HtmlUrl is null)
             {
-                return (false, false, null, null);
+                return new UpdateCheckResult(false, null);
             }
 
             var versionMatch = MyRegex().Match(releaseInfo.TagName);
             if (!versionMatch.Success)
             {
-                return (false, false, null, null);
+                return new UpdateCheckResult(false, null);
             }
 
             var latestVersionStr = versionMatch.Value;
@@ -80,20 +89,22 @@ public partial class UpdateChecker : IUpdateChecker
                 Version.TryParse(_currentVersion, out var currentVersion))
             {
                 return latestVersion > currentVersion
-                    ? (true, true, latestVersion.ToString(), releaseInfo.HtmlUrl)
-                    : (true, false, null, null);
+                    ? new UpdateCheckResult(true,
+                        new AvailableUpdate(latestVersion.ToString(), releaseInfo.HtmlUrl,
+                            releaseInfo.Assets ?? []))
+                    : new UpdateCheckResult(true, null);
             }
 
             // The release or the running version could not be parsed: the check did not
             // determine anything, so it must not be reported as "up to date".
-            return (false, false, null, null);
+            return new UpdateCheckResult(false, null);
         }
         catch (Exception ex)
         {
             // Update checks fail whenever the machine is offline, GitHub is unreachable or
             // rate-limiting; that is environmental and must not be uploaded as a bug report.
             _logger.Information(ex, "Failed to check for updates.");
-            return (false, false, null, null);
+            return new UpdateCheckResult(false, null);
         }
     }
 

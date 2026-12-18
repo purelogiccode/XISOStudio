@@ -50,6 +50,9 @@ public partial class MainWindow : Window
     /// <summary>Checks GitHub for a newer release at startup.</summary>
     private readonly IUpdateChecker _updateChecker = null!;
 
+    /// <summary>Downloads, verifies and installs automatic updates.</summary>
+    private readonly IUpdateService _updateService = null!;
+
     /// <summary>Logger scoped to this window.</summary>
     private readonly ILogger _logger = null!;
 
@@ -143,6 +146,7 @@ public partial class MainWindow : Window
     /// runtime dependencies.
     /// </summary>
     /// <param name="updateChecker">Checks GitHub for a newer release.</param>
+    /// <param name="updateService">Downloads, verifies and installs automatic updates.</param>
     /// <param name="logger">Serilog logger for the window and its services.</param>
     /// <param name="messageBoxService">Service used to show modal dialogs.</param>
     /// <param name="urlOpener">Service used to open links in the default browser.</param>
@@ -152,7 +156,7 @@ public partial class MainWindow : Window
     /// <param name="imageHashService">Computes image checksums for the explorer details panel.</param>
     /// <param name="xisoRecoveryService">Repairs and salvages damaged images from the test view.</param>
     /// <param name="xisoSplitService">Splits and joins plain ISO images from the explorer view.</param>
-    public MainWindow(IUpdateChecker updateChecker, ILogger logger,
+    public MainWindow(IUpdateChecker updateChecker, IUpdateService updateService, ILogger logger,
         IMessageBoxService messageBoxService, IUrlOpener urlOpener, IScreenshotService screenshotService,
         IOrchestratorService orchestratorService, IDiskMonitorService diskMonitorService,
         IImageHashService imageHashService, IXisoRecoveryService xisoRecoveryService,
@@ -160,6 +164,7 @@ public partial class MainWindow : Window
         : this()
     {
         _updateChecker = updateChecker;
+        _updateService = updateService;
         _logger = logger.ForContext<MainWindow>();
         _messageBoxService = messageBoxService;
         _urlOpener = urlOpener;

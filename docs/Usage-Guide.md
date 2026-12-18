@@ -21,6 +21,39 @@ Below the four views, a shared **status bar** shows a live log, progress bar, ca
 
 ---
 
+## Automatic Updates
+
+On startup XISO Studio checks the latest GitHub release. If a newer version exists and automatic
+updating is available for the current installation, a dialog asks whether to download and install
+it now:
+
+- **Yes** downloads the matching release package while showing progress in the shared progress area.
+  The status bar and log display the download percentage and preparation steps. **Cancel** aborts the
+  update without closing the app.
+- After the download finishes, the package's SHA-256 checksum is verified against the release's
+  `SHA256SUMS.txt`, the payload is staged, and the application closes and restarts through a detached
+  updater helper that waits for the old process to exit before replacing files.
+- **No** leaves the current version untouched; the prompt appears again on a later start.
+
+How the update is installed depends on the package:
+
+| Installation | Automatic update |
+|:---|:---|
+| Windows portable ZIP | The application folder is updated in place and `XISOStudio.exe` is relaunched. |
+| Windows MSI | Windows Installer upgrades the installation (Windows may ask for administrator permission). |
+| Linux AppImage | The `.AppImage` file is replaced atomically and relaunched. |
+| Linux portable tar.gz | The extracted application folder is updated in place. |
+| macOS DMG | The `XISO Studio.app` bundle is replaced and reopened. |
+
+If the running layout cannot be updated safely - for example the application folder is read-only,
+the app is a development build rather than a published single-file build, a release has no matching
+package, or the checksum file is missing or invalid - the app falls back to the older behavior and
+offers to open the release page. Download, verification and permission failures are logged at
+Information and offer the release page for a manual update. Update working folders are stored under
+the per-user application-data folder (`XISOStudio/updates`); stale ones are removed automatically.
+
+---
+
 ## The Convert Tab
 
 ### 1. Select Folders

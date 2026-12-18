@@ -1,5 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Avalonia;
+using Serilog;
+using XISOStudio.Services;
 
 namespace XISOStudio;
 
@@ -14,6 +16,16 @@ internal static class Program
         // Configure logging before Avalonia initializes its platform subsystems so
         // framework diagnostics emitted during startup are captured as well.
         App.ConfigureLogging();
+
+        // The detached update helper reuses the application executable with this switch; it
+        // must run before Avalonia is initialized so no window or UI thread is created.
+        if (UpdateApplier.TryGetManifestPath(args, out var manifestPath))
+        {
+            Environment.ExitCode = UpdateApplier.Run(manifestPath);
+            Log.CloseAndFlush();
+            return;
+        }
+
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

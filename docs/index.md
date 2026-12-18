@@ -42,8 +42,8 @@ Whether you are managing a large collection of game backups, preparing files for
 | **Integrity Testing** | Structural XDVDFS validation for ISO/XISO/IMG/CSO/CCI and the Xbox filesystem inside CHD images, ZAR archive validation, STFS/XBLA package SHA-1 hash-tree validation, optional deep scan, in-place repair (with `.old` backup) and salvage to a fresh ISO, automatic move of passed/failed files into organized subfolders |
 | **Image Explorer** | Native browsing inside ISO/XISO/IMG/CSO/CCI/ZAR/CHD/GOD-SVOD images and XBLA/XBLIG STFS packages, title metadata and container details, image/XDBF artwork, CRC-32/MD5/SHA-1/SHA-256/SHA3-256 and xdvdfs tree hashes, whole-image extraction with resume, FATX split/join, file metadata, double-click to open, drag-and-drop extraction |
 | **Monitoring** | Real-time success/fail/skip counters, per-drive read/write speed indicators (Windows), elapsed-time tracking, memory usage |
-| **Reliability** | Lossless `.xbe` preservation (media-enable patch disabled), atomic replace-originals workflow (archives are deleted only when every entry was converted), per-file error isolation, age-checked temp-folder cleanup, fallback temp drives, network path (UNC) support with retry logic, cloud-aware (OneDrive) retries, encrypted-archive detection, lease-guarded explorer and close handling |
-| **Support** | In-app bug reporting and automatic update checks |
+| **Reliability** | Lossless `.xbe` preservation (media-enable patch disabled), verified automatic updates, atomic replace-originals workflow (archives are deleted only when every entry was converted), per-file error isolation, age-checked temp-folder cleanup, fallback temp drives, network path (UNC) support with retry logic, cloud-aware (OneDrive) retries, encrypted-archive detection, lease-guarded explorer and close handling |
+| **Support** | In-app bug reporting and verified automatic updates (download, SHA-256 check, in-place install and restart) with release-page fallback |
 
 ---
 
