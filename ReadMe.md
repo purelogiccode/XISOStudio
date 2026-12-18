@@ -24,7 +24,7 @@
 [![Powered by ZArchiveSharp](https://img.shields.io/badge/Powered%20by-ZArchiveSharp-8A2BE2.svg)](https://github.com/purelogiccode/ZArchiveSharp)
 [![Powered by SharpCompress](https://img.shields.io/badge/Powered%20by-SharpCompress-8A2BE2.svg)](https://github.com/adamhathcock/sharpcompress)
 [![Formats](https://img.shields.io/badge/formats-ISO%20%7C%20XISO%20%7C%20ZAR%20%7C%20CSO%20%7C%20CCI%20%7C%20CHD%20%7C%20GOD-orange.svg)](#supported-formats)
-[![Tests](https://img.shields.io/badge/tests-1810%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-1811%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
 [![Code analyzers](https://img.shields.io/badge/analyzers-Meziantou%20%7C%20Roslynator-blueviolet)](docs/Architecture.md)
 [![Made with C#](https://img.shields.io/badge/Made%20with-C%23-239120.svg?logo=csharp&logoColor=white)](https://dotnet.microsoft.com/languages/csharp)
 [![Nullable](https://img.shields.io/badge/nullable-enabled-blue.svg)](https://learn.microsoft.com/dotnet/csharp/nullable-references)
@@ -74,7 +74,7 @@ Whether you're managing a large collection of Xbox game backups or verifying the
 - **Safe and cancellable** - packages download over HTTPS from `github.com`, payloads are safely extracted (no path traversal or links), progress appears in the shared progress area, and Cancel stops the update without closing the app.
 - **Clear fallback** - read-only folders, development builds, missing packages/checksums, or download failures fall back to the release page and stay out of bug reports.
 - **Dependencies** - GitHub Actions workflow actions and Meziantou.Analyzer 3.0.358 updated via Dependabot.
-- **Tests** - 1,810 tests pass, the solution builds with 0 warnings and InspectCode reports 0 findings.
+- **Tests** - 1,811 tests pass, the solution builds with 0 warnings and InspectCode reports 0 findings.
 
 ### v3.3.4 - lossless `.xbe` preservation and reliability fixes
 

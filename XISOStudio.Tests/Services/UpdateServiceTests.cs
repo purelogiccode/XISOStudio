@@ -215,11 +215,19 @@ public sealed class UpdateServiceTests : IDisposable
     [Theory]
     [InlineData("XISOStudio")]
     [InlineData("XISOStudio.exe")]
-    [InlineData(@"C:\Program Files\XISO Studio\XISOStudio.exe")]
     [InlineData("/Applications/XISO Studio.app/Contents/MacOS/XISOStudio")]
+    [InlineData("/opt/XISOStudio/XISOStudio")]
     public void IsAppHostProcessAcceptsPublishedExecutableNames(string processPath)
     {
         Assert.True(UpdateEnvironment.IsAppHostProcess(processPath));
+    }
+
+    [Fact]
+    public void IsAppHostProcessAcceptsWindowsInstallPath()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        Assert.True(UpdateEnvironment.IsAppHostProcess(@"C:\Program Files\XISO Studio\XISOStudio.exe"));
     }
 
     [Theory]

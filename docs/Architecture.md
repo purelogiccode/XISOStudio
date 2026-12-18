@@ -243,7 +243,7 @@ a manual release-page download; no update failure generates a bug report.
 ## Testing
 
 The `XISOStudio.Tests` project (xUnit, Moq) covers models, services, and helper utilities with
-**1,810 tests**:
+**1,811 tests**:
 
 ```bash
 dotnet test CSharp_XISOStudio.sln

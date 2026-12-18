@@ -81,6 +81,8 @@ internal static class UpdateApplier
     /// <returns><c>true</c> when the process exited or is already gone.</returns>
     internal static bool WaitForProcessExit(int processId, int timeoutMilliseconds)
     {
+        if (processId <= 0) return true;
+
         try
         {
             using var process = Process.GetProcessById(processId);

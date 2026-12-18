@@ -12,7 +12,7 @@
 
 | Version | Date | Summary |
 |:---|:---|:---|
-| [3.3.5](#335) | December 2026 | Automatic updates: downloads the matching package, verifies SHA-256 against `SHA256SUMS.txt`, installs in place after exit and restarts on Windows (ZIP/MSI), Linux (AppImage/tar.gz) and macOS (DMG), with progress, cancel and release-page fallback (1,810 tests passing) |
+| [3.3.5](#335) | December 2026 | Automatic updates: downloads the matching package, verifies SHA-256 against `SHA256SUMS.txt`, installs in place after exit and restarts on Windows (ZIP/MSI), Linux (AppImage/tar.gz) and macOS (DMG), with progress, cancel and release-page fallback (1,811 tests passing) |
 | [3.3.4](#334) | December 2026 | Reliability and review patch: `.xbe` media-enable patching is disabled so conversions stay byte-identical (issue #5); locked images stay browsable; split/GOD/cloud workflows, recovery actions, explorer state, packaging and bug reporting are hardened (1,764 tests passing) |
 | [3.3.3](#333) | December 2026 | Reliability patch: valid 7z archives with LZMA2 dictionaries larger than SharpCompress supports now extract through the bundled 7-Zip CLI, and Unix `EFBIG` destination limits are recognized as environmental with actionable guidance (1,732 tests passing) |
 | [3.3.2](#332) | December 2026 | Archive and cleanup patch: every ISO in multi-image archives is converted, single-image outputs use the archive name, split ISO sets are read through their first part, and disconnected network drives no longer stall temporary-folder cleanup (1,725 tests passing) |
@@ -74,7 +74,7 @@ checksum, closes, applies the update through a detached helper and relaunches.
 
 ### Tests
 
-- **1,810 tests passing**, InspectCode reports 0 findings, solution builds with
+- **1,811 tests passing**, InspectCode reports 0 findings, solution builds with
   0 warnings.
 
 ## 3.3.4
