@@ -9,7 +9,6 @@ using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
-using Serilog;
 using XISOSharp;
 using XISOSharp.Models;
 using XISOStudio.Interfaces;
@@ -56,6 +55,15 @@ public partial class MainWindow
     /// <summary>Stream backing <see cref="_xbePreviewBitmap"/>; kept alive while the bitmap is displayed.</summary>
     private MemoryStream? _xbePreviewStream;
 
+    /// <summary>
+    /// Incremented whenever a different image is opened so late results from an older
+    /// explorer load cannot overwrite the current UI.
+    /// </summary>
+    private int _explorerGeneration;
+
+    /// <summary>Incremented on every directory navigation to discard stale directory results.</summary>
+    private int _directoryLoadGeneration;
+
     /// <summary>Prompts for an Xbox image and opens it in the explorer.</summary>
     /// <param name="sender">The button that raised the event.</param>
     /// <param name="e">The event data.</param>
@@ -97,7 +105,8 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "Error in method BrowseExplorerFile_ClickAsync");
+            // A file-picker failure is environmental, not an application defect.
+            _logger.Information(ex, "Explorer file picker failed");
         }
     }
 
@@ -130,7 +139,8 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "Error in method BrowseExplorerFolder_ClickAsync");
+            // A folder-picker failure is environmental, not an application defect.
+            _logger.Information(ex, "Explorer folder picker failed");
         }
     }
 
@@ -138,6 +148,9 @@ public partial class MainWindow
     /// <param name="imagePath">Path of the image or archive to open.</param>
     private async Task InitializeExplorerAsync(string imagePath)
     {
+        var generation = Interlocked.Increment(ref _explorerGeneration);
+        Interlocked.Increment(ref _directoryLoadGeneration);
+
         IImageExplorer? previous;
         lock (_explorerLock)
         {
@@ -147,28 +160,35 @@ public partial class MainWindow
             _explorer = null;
         }
 
+        // Clear stale state immediately so a failed or slow open cannot leave the previous
+        // image's grid, path or details visible.
+        ExplorerDataGrid.ItemsSource = null;
+        _currentInternalPath = "/";
+        UpdateExplorerUiState();
+        DisposeXbePreview();
+
         // Dispose the previous explorer only after any background copy-out using it finishes.
         RetireExplorer(previous);
         ResetExplorerDetails();
 
+        IImageExplorer? openedExplorer = null;
         try
         {
             var explorer = ImageExplorerFactory.Open(imagePath, _logger);
+            openedExplorer = explorer;
             lock (_explorerLock)
             {
                 _explorer = explorer;
             }
 
             await LoadDirectoryAsync("/");
-            await LoadExplorerMetadataAsync();
+            if (!IsExplorerGenerationCurrent(generation)) return;
+            await LoadExplorerMetadataAsync(generation);
         }
         catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
         {
-            lock (_explorerLock)
-            {
-                _explorer = null;
-            }
-
+            if (!IsExplorerGenerationCurrent(generation)) return;
+            ClearFailedExplorer(openedExplorer);
             // A missing or damaged application assembly is an installation problem, not an
             // image-input problem or an application defect. Keep it below the automatic
             // bug-report threshold and give the user a way to fix it.
@@ -177,19 +197,11 @@ public partial class MainWindow
                 "XISO Studio could not load one of its image engine components (XISOSharp, ZArchiveSharp, or CHDSharp). " +
                 "The application files may be incomplete or damaged. Please reinstall XISO Studio from the official release and try again.\n\n" +
                 $"Details: {ex.Message}");
-
-            // The grid would otherwise keep showing the previous (now disposed) image.
-            ExplorerDataGrid.ItemsSource = null;
-            _currentInternalPath = "/";
-            UpdateExplorerUiState();
         }
         catch (Exception ex) when (ImageErrorClassifier.IsUserInputImageError(ex))
         {
-            lock (_explorerLock)
-            {
-                _explorer = null;
-            }
-
+            if (!IsExplorerGenerationCurrent(generation)) return;
+            ClearFailedExplorer(openedExplorer);
             // Invalid, missing, or unreadable user-selected files are expected conditions,
             // so they are logged below the automatic bug-report threshold.
             _logger.Information(ex, "The selected file is not a supported Xbox image: {Message}", ex.Message);
@@ -197,19 +209,11 @@ public partial class MainWindow
                 "The selected file is not a valid Xbox or Xbox 360 image, or it cannot be read. " +
                 "Please select an Xbox ISO, XISO, CSO, CCI, CHD, ZAR, GOD/SVOD container (header or .data folder), " +
                 $"or an XBLA/XBLIG STFS package.\n\nDetails: {ex.Message}");
-
-            // The grid would otherwise keep showing the previous (now disposed) image.
-            ExplorerDataGrid.ItemsSource = null;
-            _currentInternalPath = "/";
-            UpdateExplorerUiState();
         }
         catch (Exception ex) when (PathHelper.IsFileInUseError(ex))
         {
-            lock (_explorerLock)
-            {
-                _explorer = null;
-            }
-
+            if (!IsExplorerGenerationCurrent(generation)) return;
+            ClearFailedExplorer(openedExplorer);
             // The image itself is fine but another program holds it open. That is an
             // expected environmental condition, so it stays below the automatic
             // bug-report threshold and the user gets actionable guidance.
@@ -218,27 +222,38 @@ public partial class MainWindow
                 "The selected image is currently in use by another program. " +
                 "Close any application that may have it open (mounting tool, antivirus, download manager, another window) and try again.\n\n" +
                 $"Details: {ex.Message}");
-
-            // The grid would otherwise keep showing the previous (now disposed) image.
-            ExplorerDataGrid.ItemsSource = null;
-            _currentInternalPath = "/";
-            UpdateExplorerUiState();
         }
         catch (Exception ex)
         {
-            lock (_explorerLock)
+            if (!IsExplorerGenerationCurrent(generation)) return;
+            ClearFailedExplorer(openedExplorer);
+            _logger.Error(ex, "Failed to read image: {Message}", ex.Message);
+            await ShowErrorSafeAsync($"Failed to read image: {ex.Message}");
+        }
+    }
+
+    /// <summary>Returns true when <paramref name="generation"/> is still the open explorer generation.</summary>
+    /// <param name="generation">Captured explorer generation.</param>
+    /// <returns><c>true</c> when the generation is current.</returns>
+    private bool IsExplorerGenerationCurrent(int generation) =>
+        generation == Volatile.Read(ref _explorerGeneration);
+
+    /// <summary>Clears a failed explorer if it is still the active one and retires its handle.</summary>
+    /// <param name="openedExplorer">Explorer opened by the failed initialization, if any.</param>
+    private void ClearFailedExplorer(IImageExplorer? openedExplorer)
+    {
+        lock (_explorerLock)
+        {
+            if (ReferenceEquals(_explorer, openedExplorer))
             {
                 _explorer = null;
             }
-
-            _logger.Error(ex, "Failed to read image: {Message}", ex.Message);
-            await ShowErrorSafeAsync($"Failed to read image: {ex.Message}");
-
-            // The grid would otherwise keep showing the previous (now disposed) image.
-            ExplorerDataGrid.ItemsSource = null;
-            _currentInternalPath = "/";
-            UpdateExplorerUiState();
         }
+
+        RetireExplorer(openedExplorer);
+        ExplorerDataGrid.ItemsSource = null;
+        _currentInternalPath = "/";
+        UpdateExplorerUiState();
     }
 
     /// <summary>
@@ -250,12 +265,19 @@ public partial class MainWindow
     /// </summary>
     /// <param name="action">Action to run against the open explorer.</param>
     /// <param name="token">Token that cancels the queued work.</param>
-    /// <returns><c>true</c> when the action ran; <c>false</c> when no explorer is open.</returns>
-    private async Task<bool> UseExplorerAsync(Action<IImageExplorer> action, CancellationToken token)
+    /// <param name="expectedGeneration">When set, the action only runs if this is still the open explorer generation.</param>
+    /// <returns><c>true</c> when the action ran; <c>false</c> when no explorer is open or the generation is stale.</returns>
+    private async Task<bool> UseExplorerAsync(Action<IImageExplorer> action, CancellationToken token,
+        int? expectedGeneration = null)
     {
         await _explorerUseLock.WaitAsync(token);
         try
         {
+            if (expectedGeneration.HasValue && !IsExplorerGenerationCurrent(expectedGeneration.Value))
+            {
+                return false;
+            }
+
             IImageExplorer? explorer;
             lock (_explorerLock)
             {
@@ -305,6 +327,8 @@ public partial class MainWindow
     /// <param name="internalPath">Directory path within the image (<c>"/"</c> for the root).</param>
     private async Task LoadDirectoryAsync(string internalPath)
     {
+        var generation = Volatile.Read(ref _explorerGeneration);
+        var directoryRequest = Interlocked.Increment(ref _directoryLoadGeneration);
         CancellationToken token;
         try
         {
@@ -324,7 +348,7 @@ public partial class MainWindow
             // them off the UI thread while holding the explorer in use; opening another
             // image or closing the window cannot dispose it mid-read.
             IReadOnlyList<ImageEntry>? listed = null;
-            if (!await UseExplorerAsync(explorer => listed = explorer.ListChildren(internalPath), token))
+            if (!await UseExplorerAsync(explorer => listed = explorer.ListChildren(internalPath), token, generation))
             {
                 return;
             }
@@ -338,6 +362,7 @@ public partial class MainWindow
         }
         catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
         {
+            if (!IsDirectoryLoadCurrent(generation, directoryRequest)) return;
             // A missing or damaged application assembly is an installation problem, not an
             // image-input problem or an application defect.
             _logger.Information(ex, "A required image engine component could not be loaded while reading {InternalPath}",
@@ -350,6 +375,7 @@ public partial class MainWindow
         }
         catch (Exception ex) when (ImageErrorClassifier.IsUserInputImageError(ex))
         {
+            if (!IsDirectoryLoadCurrent(generation, directoryRequest)) return;
             // A corrupt or unreadable image is an expected condition, not an application defect.
             _logger.Information(ex, "The image could not be read while loading {InternalPath}", internalPath);
             await ShowErrorSafeAsync($"The image appears to be corrupt or unreadable. Details: {ex.Message}");
@@ -357,10 +383,13 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
+            if (!IsDirectoryLoadCurrent(generation, directoryRequest)) return;
             _logger.Error(ex, "Error loading directory: {InternalPath}", internalPath);
             await ShowErrorSafeAsync($"Error loading directory: {ex.Message}");
             return;
         }
+
+        if (!IsDirectoryLoadCurrent(generation, directoryRequest)) return;
 
         var uiItems = entries.Select(static e => new XisoExplorerItem
         {
@@ -372,10 +401,20 @@ public partial class MainWindow
             .ThenBy(static i => i.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+        if (!IsDirectoryLoadCurrent(generation, directoryRequest)) return;
+
         ExplorerDataGrid.ItemsSource = uiItems;
         _currentInternalPath = ImagePaths.Normalize(internalPath);
         UpdateExplorerUiState();
     }
+
+    /// <summary>Returns true when an explorer/directory request is still current.</summary>
+    /// <param name="generation">Captured explorer generation.</param>
+    /// <param name="directoryRequest">Captured directory load generation.</param>
+    /// <returns><c>true</c> when the request may still update the UI.</returns>
+    private bool IsDirectoryLoadCurrent(int generation, int directoryRequest) =>
+        IsExplorerGenerationCurrent(generation) &&
+        directoryRequest == Volatile.Read(ref _directoryLoadGeneration);
 
     /// <summary>
     ///     Logs and reports a missing or damaged image-engine assembly as an installation
@@ -411,8 +450,10 @@ public partial class MainWindow
     ///     Reads image-wide metadata for the details panel and seeds the XBE
     ///     preview path from the root executable.
     /// </summary>
-    private async Task LoadExplorerMetadataAsync()
+    /// <param name="expectedGeneration">Explorer generation that requested the metadata, or <c>null</c> for the current one.</param>
+    private async Task LoadExplorerMetadataAsync(int? expectedGeneration = null)
     {
+        var generation = expectedGeneration ?? Volatile.Read(ref _explorerGeneration);
         CancellationToken token;
         try
         {
@@ -427,7 +468,7 @@ public partial class MainWindow
         ImageMetadata? metadata = null;
         try
         {
-            if (!await UseExplorerAsync(explorer => metadata = explorer.GetMetadata(), token))
+            if (!await UseExplorerAsync(explorer => metadata = explorer.GetMetadata(), token, generation))
             {
                 return;
             }
@@ -439,6 +480,7 @@ public partial class MainWindow
         }
         catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
         {
+            if (!IsExplorerGenerationCurrent(generation)) return;
             // A missing or damaged application assembly is an installation problem. It must
             // not be auto-reported as an application defect, and the user needs a fix.
             _logger.Information(ex,
@@ -450,12 +492,13 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
+            if (!IsExplorerGenerationCurrent(generation)) return;
             _logger.Error(ex, "Failed to read image metadata");
             metadata = ImageMetadata.Unavailable("", ExplorerFilePathTextBox.Text ?? "", 0,
                 $"Metadata could not be read: {ex.Message}");
         }
 
-        if (metadata is null)
+        if (metadata is null || !IsExplorerGenerationCurrent(generation))
         {
             return;
         }
@@ -492,6 +535,7 @@ public partial class MainWindow
             : metadata.ExecutablePath;
         XbePreviewStatusTextBlock.Text = metadata.UnavailableReason ?? "";
 
+        DisposeXbePreview();
         if (metadata.TitleThumbnail is { Length: > 0 } thumbnail)
         {
             ApplyTitleThumbnail(thumbnail);
@@ -505,19 +549,22 @@ public partial class MainWindow
     /// <param name="thumbnail">Raw image bytes from <c>XexTitleInfo.Thumbnail</c>.</param>
     private void ApplyTitleThumbnail(byte[] thumbnail)
     {
+        MemoryStream? stream = null;
         try
         {
-            var stream = new MemoryStream(thumbnail, writable: false);
+            stream = new MemoryStream(thumbnail, writable: false);
             var bitmap = new Bitmap(stream);
             DisposeXbePreview();
             _xbePreviewStream = stream;
             _xbePreviewBitmap = bitmap;
             XbePreviewImage.Source = bitmap;
             XbePreviewStatusTextBlock.Text = "Xbox 360 title thumbnail";
+            stream = null;
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or NotSupportedException
                                        or IOException)
         {
+            stream?.Dispose();
             // The thumbnail is optional decoration; an undecodable payload must not hide
             // the rest of the metadata or produce a bug report.
             _logger.Information(ex, "Could not decode the title thumbnail: {Message}", ex.Message);
@@ -553,6 +600,7 @@ public partial class MainWindow
         if (string.IsNullOrEmpty(destination)) return;
 
         var skipExisting = ExtractAllSkipExistingCheckBox.IsChecked == true;
+        var generation = Volatile.Read(ref _explorerGeneration);
         ExtractAllButton.IsEnabled = false;
         UpdateStatus("Extracting image...");
         _logger.Information("Extracting the image contents to '{Folder}'...", destination);
@@ -570,7 +618,8 @@ public partial class MainWindow
         {
             var result = 0;
             if (!await UseExplorerAsync(
-                    explorer => result = explorer.ExtractAll(destination, skipExisting, progress, token), token))
+                    explorer => result = explorer.ExtractAll(destination, skipExisting, progress, token), token,
+                    generation))
             {
                 UpdateStatus("Open an image before extracting.");
                 return;
@@ -633,12 +682,13 @@ public partial class MainWindow
         var outputFolder = await SelectFolderAsync("Select the folder that receives the split parts");
         if (string.IsNullOrEmpty(outputFolder)) return;
 
+        var (splitCompletedTcs, splitToken) = BeginExclusiveOperation();
         SplitImageButton.IsEnabled = false;
         try
         {
             var outputBase = Path.Combine(outputFolder, Path.GetFileNameWithoutExtension(imagePath));
             var parts = await _xisoSplitService.SplitAsync(imagePath, outputBase,
-                XisoSplitter.DefaultPartSizeBytes, _explorerCts.Token);
+                XisoSplitter.DefaultPartSizeBytes, splitToken);
             UpdateStatus($"Split into {parts.Count} part(s).");
         }
         catch (OperationCanceledException ex)
@@ -663,6 +713,7 @@ public partial class MainWindow
         finally
         {
             SplitImageButton.IsEnabled = true;
+            EndExclusiveOperation(splitCompletedTcs);
         }
     }
 
@@ -672,6 +723,12 @@ public partial class MainWindow
     /// <param name="sender">The button that raised the event.</param>
     /// <param name="e">The event data.</param>
     private async void JoinImageButton_ClickAsync(object? sender, RoutedEventArgs e)
+    {
+        await RunUiActionAsync(JoinSplitImageAsync, "joining the split image");
+    }
+
+    /// <summary>Prompts for the first split part, joins it, and opens the resulting image.</summary>
+    private async Task JoinSplitImageAsync()
     {
         if (_isOperationRunning) return;
 
@@ -715,27 +772,22 @@ public partial class MainWindow
                 $"'{Path.GetFileName(outputPath)}' already exists. Replace it with the joined image?",
                 "Join split image", UiMessageBoxButton.YesNo, UiMessageBoxImage.Warning);
             if (overwrite != UiMessageBoxResult.Yes) return;
-
-            try
-            {
-                File.Delete(outputPath);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _logger.Information(ex, "Could not replace the existing joined image '{OutputPath}'", outputPath);
-                await ShowErrorSafeAsync("The existing output file could not be replaced:\n\n" + ex.Message);
-                return;
-            }
         }
 
+        var tempOutputPath = Path.Combine(directory,
+            stem + ".joining-" + Guid.NewGuid().ToString("N")[..8] + ".iso");
+        var (joinCompletedTcs, joinToken) = BeginExclusiveOperation();
         JoinImageButton.IsEnabled = false;
         try
         {
-            var joinedPath = await _xisoSplitService.JoinAsync(firstPartPath, outputPath, _explorerCts.Token);
-            UpdateStatus($"Joined image written to '{joinedPath}'.");
+            // Join to a temporary file first: a failed or canceled join must not destroy
+            // an existing valid image at outputPath.
+            await _xisoSplitService.JoinAsync(firstPartPath, tempOutputPath, joinToken);
+            File.Move(tempOutputPath, outputPath, overwrite: true);
+            UpdateStatus($"Joined image written to '{outputPath}'.");
 
-            ExplorerFilePathTextBox.Text = joinedPath;
-            await InitializeExplorerAsync(joinedPath);
+            ExplorerFilePathTextBox.Text = outputPath;
+            await InitializeExplorerAsync(outputPath);
         }
         catch (OperationCanceledException ex)
         {
@@ -760,6 +812,16 @@ public partial class MainWindow
         finally
         {
             JoinImageButton.IsEnabled = true;
+            try
+            {
+                if (File.Exists(tempOutputPath)) File.Delete(tempOutputPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.Debug(ex, "Could not delete temporary join output '{TempPath}'", tempOutputPath);
+            }
+
+            EndExclusiveOperation(joinCompletedTcs);
         }
     }
 
@@ -789,6 +851,7 @@ public partial class MainWindow
             return;
         }
 
+        var generation = Volatile.Read(ref _explorerGeneration);
         ComputeHashesButton.IsEnabled = false;
         CopyHashesButton.IsEnabled = false;
         ImageHashesItemsControl.ItemsSource = null;
@@ -799,7 +862,8 @@ public partial class MainWindow
             var hashes = await _imageHashService.ComputeAsync(imagePath, token);
 
             // The user may have opened another image while the hashes were being read.
-            if (!string.Equals(ExplorerFilePathTextBox.Text, imagePath, StringComparison.OrdinalIgnoreCase))
+            if (!IsExplorerGenerationCurrent(generation) ||
+                !string.Equals(ExplorerFilePathTextBox.Text, imagePath, StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
@@ -812,30 +876,34 @@ public partial class MainWindow
         catch (OperationCanceledException ex)
         {
             _logger.Debug(ex, "Image hash computation was canceled");
-            ImageHashesStatusTextBlock.Text = "Hash computation canceled.";
+            if (IsExplorerGenerationCurrent(generation))
+                ImageHashesStatusTextBlock.Text = "Hash computation canceled.";
         }
         catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
         {
             _logger.Information(ex,
                 "A required image engine component could not be loaded while computing the image hashes: {Message}",
                 ex.Message);
-            ImageHashesStatusTextBlock.Text =
-                "Hashes unavailable: an image engine component is missing or damaged. Please reinstall XISO Studio.";
+            if (IsExplorerGenerationCurrent(generation))
+                ImageHashesStatusTextBlock.Text =
+                    "Hashes unavailable: an image engine component is missing or damaged. Please reinstall XISO Studio.";
         }
         catch (Exception ex) when (ImageErrorClassifier.IsUserInputImageError(ex)
                                    || ImageErrorClassifier.IsEnvironmentalIoError(ex))
         {
             _logger.Information(ex, "Could not compute the image hashes: {Message}", ex.Message);
-            ImageHashesStatusTextBlock.Text = $"Hashes unavailable: {ex.Message}";
+            if (IsExplorerGenerationCurrent(generation))
+                ImageHashesStatusTextBlock.Text = $"Hashes unavailable: {ex.Message}";
         }
         catch (Exception ex)
         {
             _logger.Error(ex, "Failed to compute the image hashes");
-            ImageHashesStatusTextBlock.Text = "Hashes could not be computed.";
+            if (IsExplorerGenerationCurrent(generation))
+                ImageHashesStatusTextBlock.Text = "Hashes could not be computed.";
         }
         finally
         {
-            ComputeHashesButton.IsEnabled = true;
+            if (IsExplorerGenerationCurrent(generation)) ComputeHashesButton.IsEnabled = true;
         }
     }
 
@@ -925,6 +993,7 @@ public partial class MainWindow
     /// <param name="e">The event data.</param>
     private async void LoadXbePreviewButton_ClickAsync(object? sender, RoutedEventArgs e)
     {
+        var generation = Volatile.Read(ref _explorerGeneration);
         try
         {
             var internalPath = XbePreviewPathTextBox.Text;
@@ -954,11 +1023,18 @@ public partial class MainWindow
             }
 
             XbeImage? image = null;
-            if (!await UseExplorerAsync(explorer => image = explorer.GetXbeImage(internalPath, kind), token))
+            if (!await UseExplorerAsync(explorer => image = explorer.GetXbeImage(internalPath, kind), token,
+                    generation))
             {
-                XbePreviewStatusTextBlock.Text = "Open an image before loading a preview.";
+                if (IsExplorerGenerationCurrent(generation) && _explorer is not null)
+                {
+                    XbePreviewStatusTextBlock.Text = "Open an image before loading a preview.";
+                }
+
                 return;
             }
+
+            if (!IsExplorerGenerationCurrent(generation)) return;
 
             if (image is null)
             {
@@ -978,7 +1054,24 @@ public partial class MainWindow
             }
 
             var stream = new MemoryStream(image.Png, writable: false);
-            var bitmap = new Bitmap(stream);
+            Bitmap bitmap;
+            try
+            {
+                bitmap = new Bitmap(stream);
+            }
+            catch
+            {
+                await stream.DisposeAsync();
+                throw;
+            }
+
+            if (!IsExplorerGenerationCurrent(generation))
+            {
+                bitmap.Dispose();
+                await stream.DisposeAsync();
+                return;
+            }
+
             DisposeXbePreview();
             _xbePreviewStream = stream;
             _xbePreviewBitmap = bitmap;
@@ -996,19 +1089,28 @@ public partial class MainWindow
             _logger.Information(ex,
                 "A required image engine component could not be loaded while loading the XBE preview: {Message}",
                 ex.Message);
-            XbePreviewStatusTextBlock.Text =
-                "Preview unavailable: an image engine component is missing or damaged. Please reinstall XISO Studio.";
+            if (IsExplorerGenerationCurrent(generation))
+            {
+                XbePreviewStatusTextBlock.Text =
+                    "Preview unavailable: an image engine component is missing or damaged. Please reinstall XISO Studio.";
+            }
         }
         catch (Exception ex) when (ImageErrorClassifier.IsUserInputImageError(ex)
                                    || ImageErrorClassifier.IsEnvironmentalIoError(ex))
         {
             _logger.Information(ex, "Could not load the XBE preview: {Message}", ex.Message);
-            XbePreviewStatusTextBlock.Text = $"Preview unavailable: {ex.Message}";
+            if (IsExplorerGenerationCurrent(generation))
+            {
+                XbePreviewStatusTextBlock.Text = $"Preview unavailable: {ex.Message}";
+            }
         }
         catch (Exception ex)
         {
             _logger.Error(ex, "Failed to load the XBE preview");
-            await ShowErrorSafeAsync($"Failed to load the XBE preview: {ex.Message}");
+            if (IsExplorerGenerationCurrent(generation))
+            {
+                await ShowErrorSafeAsync($"Failed to load the XBE preview: {ex.Message}");
+            }
         }
     }
 
@@ -1070,6 +1172,15 @@ public partial class MainWindow
             return;
         }
 
+        var generation = Volatile.Read(ref _explorerGeneration);
+        var safeName = IsSafeTempEntryName(fileName) ? fileName : null;
+        if (safeName is null)
+        {
+            _logger.Information("Skipping extraction of unsafe image entry name: {FileName}", fileName);
+            await ShowErrorSafeAsync($"The image entry name '{fileName}' cannot be extracted safely.");
+            return;
+        }
+
         await Task.Run(async () =>
         {
             string? tempFolder = null;
@@ -1078,10 +1189,11 @@ public partial class MainWindow
             {
                 tempFolder = ResolveExplorerTempDirectory(entry.Size, "ImageExplorer");
                 Directory.CreateDirectory(tempFolder);
-                var tempPath = Path.Combine(tempFolder, fileName);
+                var tempPath = Path.Combine(tempFolder, safeName);
 
                 // Extract file to temp location while the explorer is held in use.
-                if (!await UseExplorerAsync(explorer => explorer.CopyOut(entry.FullPath, tempPath), token))
+                if (!await UseExplorerAsync(explorer => explorer.CopyOut(entry.FullPath, tempPath), token,
+                        generation))
                 {
                     return;
                 }
@@ -1353,17 +1465,25 @@ public partial class MainWindow
             Directory.CreateDirectory(folder);
 
             var tempFiles = new List<string>();
+            var generation = Volatile.Read(ref _explorerGeneration);
 
             // Perform extraction while the explorer is held in use.
             var copied = await UseExplorerAsync(explorer =>
             {
+                var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var item in selectedItems)
                 {
-                    var tempPath = Path.Combine(folder, item.Name);
+                    if (!IsSafeTempEntryName(item.Name))
+                    {
+                        _logger.Information("Skipping unsafe image entry name during drag: {EntryName}", item.Name);
+                        continue;
+                    }
+
+                    var tempPath = GetUniqueTempPath(folder, item.Name, usedNames);
                     explorer.CopyOut(item.Entry.FullPath, tempPath);
                     tempFiles.Add(tempPath);
                 }
-            }, token);
+            }, token, generation);
 
             if (!copied) return;
 
@@ -1488,5 +1608,57 @@ public partial class MainWindow
         // the batch pipeline, never falls back to a drive known to be full, and creates the
         // folder so an unwritable drive is skipped before the extraction starts.
         return PathHelper.ResolveTempDirectory(requiredSize, tempSubfolder, _diskMonitorService);
+    }
+
+    /// <summary>
+    /// True when an image entry name is a single safe host filename (no separators, colon,
+    /// rooted/relative segments, or reserved Windows device names).
+    /// </summary>
+    /// <param name="name">Image entry name to validate.</param>
+    /// <returns><c>true</c> when the name can be used under the temporary folder.</returns>
+    private static bool IsSafeTempEntryName(string name)
+    {
+        if (string.IsNullOrEmpty(name) || name is "." or ".."
+            || name.Contains('/') || name.Contains('\\') || name.Contains(':')
+            || Path.IsPathRooted(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            return false;
+        }
+
+        var trimmed = name.TrimEnd('.', ' ');
+        if (trimmed.Length == 0) return false;
+        var dot = trimmed.IndexOf('.');
+        var stem = dot < 0 ? trimmed : trimmed[..dot];
+        if (stem.Equals("CON", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("PRN", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("AUX", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("NUL", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return !(stem.Length == 4
+                 && (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase)
+                     || stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase))
+                 && stem[3] is >= '1' and <= '9');
+    }
+
+    /// <summary>Builds a unique destination path inside <paramref name="folder"/>.</summary>
+    /// <param name="folder">Temporary folder.</param>
+    /// <param name="fileName">Safe file name.</param>
+    /// <param name="usedNames">Names already allocated in this batch.</param>
+    /// <returns>A path whose file name has not been used yet.</returns>
+    private static string GetUniqueTempPath(string folder, string fileName, HashSet<string> usedNames)
+    {
+        var candidate = Path.Combine(folder, fileName);
+        if (usedNames.Add(candidate)) return candidate;
+
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        var extension = Path.GetExtension(fileName);
+        for (var counter = 2;; counter++)
+        {
+            candidate = Path.Combine(folder, $"{stem} ({counter}){extension}");
+            if (usedNames.Add(candidate)) return candidate;
+        }
     }
 }

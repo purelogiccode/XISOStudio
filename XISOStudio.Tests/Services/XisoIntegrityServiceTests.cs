@@ -765,6 +765,63 @@ public sealed class XisoIntegrityServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task LockedZarFailsAsUnavailableWithoutInvalidIsoCount()
+    {
+        var zarPath = CreateZar();
+        var service = CreateService();
+        var progress = new CollectingProgress();
+
+        bool passed;
+        await using (new FileStream(zarPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            passed = await service.TestIsoIntegrityAsync(zarPath, false, progress, CancellationToken.None);
+        }
+
+        Assert.False(passed);
+        Assert.Equal(0, TotalInvalidIsoCount(progress));
+        Assert.DoesNotContain(_logger.Events, e => e.Level >= LogEventLevel.Warning);
+    }
+
+    [Fact]
+    public async Task LockedChdFailsAsUnavailableWithoutInvalidIsoCount()
+    {
+        // The CHDSharp native open respects Windows sharing modes only.
+        if (!OperatingSystem.IsWindows()) return;
+
+        var chdPath = CreateChd();
+        var service = CreateService();
+        var progress = new CollectingProgress();
+
+        bool passed;
+        await using (new FileStream(chdPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            passed = await service.TestIsoIntegrityAsync(chdPath, false, progress, CancellationToken.None);
+        }
+
+        Assert.False(passed);
+        Assert.Equal(0, TotalInvalidIsoCount(progress));
+        Assert.DoesNotContain(_logger.Events, e => e.Level >= LogEventLevel.Warning);
+    }
+
+    [Fact]
+    public async Task LockedStfsPackageStillValidatesAsStfs()
+    {
+        var packagePath = CreateStfsPackage();
+        var service = CreateService();
+        var progress = new CollectingProgress();
+
+        bool passed;
+        await using (new FileStream(packagePath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+        {
+            passed = await service.TestIsoIntegrityAsync(packagePath, false, progress, CancellationToken.None);
+        }
+
+        Assert.True(passed);
+        Assert.Equal(0, TotalInvalidIsoCount(progress));
+        Assert.DoesNotContain(_logger.Events, e => e.Level >= LogEventLevel.Warning);
+    }
+
+    [Fact]
     public async Task GodContainerPassesIntegrityTest()
     {
         var isoPath = CreateOptimizedXiso("god-source.iso");

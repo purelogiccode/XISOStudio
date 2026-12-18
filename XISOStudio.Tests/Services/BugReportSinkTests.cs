@@ -97,6 +97,19 @@ public class BugReportSinkTests
     }
 
     [Fact]
+    public void ExternallyReportedEventIsNotForwarded()
+    {
+        var bugReport = new Mock<IBugReportService>();
+        var logger = CreateLogger(bugReport.Object, LogEventLevel.Warning);
+
+        logger.ForContext(BugReportSink.ReportedExternallyProperty, true)
+            .Fatal(new InvalidOperationException("reported once"), "AppDomain.UnhandledException");
+
+        bugReport.Verify(static b => b.SendBugReportAsync(It.IsAny<string>()), Times.Never);
+        bugReport.Verify(static b => b.SendBugReportAsync(It.IsAny<string>(), It.IsAny<Exception>()), Times.Never);
+    }
+
+    [Fact]
     public void NullServiceDoesNotThrow()
     {
         var logger = CreateLogger(null, LogEventLevel.Warning);

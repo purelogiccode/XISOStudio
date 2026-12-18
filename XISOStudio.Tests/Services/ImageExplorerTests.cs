@@ -450,6 +450,16 @@ public sealed class ImageExplorerTests : IDisposable
     }
 
     [Fact]
+    public void StfsImageExplorerOpensWhilePackageIsHeldOpenForWriting()
+    {
+        var packagePath = CreateStfs();
+        using var writer = new FileStream(packagePath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+        using var explorer = ImageExplorerFactory.Open(packagePath);
+
+        Assert.Contains(explorer.ListChildren("/"), static e => e is { Name: "default.xex", IsDirectory: false });
+    }
+
+    [Fact]
     public void StfsImageExplorerListsAndCopiesFiles()
     {
         using var explorer = ImageExplorerFactory.Open(CreateStfs());

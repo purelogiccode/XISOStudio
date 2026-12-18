@@ -1459,6 +1459,16 @@ public class FileExtractorServiceTests : IDisposable
     #region Cloud File Hydration Tests
 
     [Fact]
+    public void IsCloudFileProviderErrorChecksInnerExceptionChain()
+    {
+        var outer = new IOException("wrapper", new IOException("The cloud file provider is not running"));
+
+        Assert.True(FileExtractorService.IsCloudFileProviderError(outer));
+        Assert.False(FileExtractorService.IsCloudFileProviderError(new IOException("disk full")));
+        Assert.False(FileExtractorService.IsCloudFileProviderError(null));
+    }
+
+    [Fact]
     public async Task EnsureCloudFileHydratedAsyncCanceledTokenPropagatesCancellation()
     {
         var file = Path.Combine(_tempDir, "cloud.bin");

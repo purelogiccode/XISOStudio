@@ -1592,7 +1592,7 @@ public class OrchestratorServiceTests : IDisposable
     {
         var isoPath = CreateTempFile("game.iso", "iso data");
         var moves = new List<(string Source, string Folder, string Reason)>();
-        var fileMover = CreateRecordingMover(moves, deleteSource: false);
+        var fileMover = CreateRecordingMover(moves, deleteSource: true);
         var orchestrator = CreateOrchestrator(new Mock<IFileExtractor>(), FileProcessingStatus.Converted,
             integrityResult: true, fileMover: fileMover);
 
@@ -1610,7 +1610,7 @@ public class OrchestratorServiceTests : IDisposable
     {
         var isoPath = CreateTempFile("game.iso", "iso data");
         var moves = new List<(string Source, string Folder, string Reason)>();
-        var fileMover = CreateRecordingMover(moves, deleteSource: false);
+        var fileMover = CreateRecordingMover(moves, deleteSource: true);
         var orchestrator = CreateOrchestrator(new Mock<IFileExtractor>(), FileProcessingStatus.Converted,
             integrityResult: false, fileMover: fileMover);
 
@@ -2179,7 +2179,167 @@ public class OrchestratorServiceTests : IDisposable
 
     #endregion
 
+    #region God And Split Move Tests
+
+    [Fact]
+    public async Task TestFilesAsyncMovesGodHeaderAndDataFragmentsTogether()
+    {
+        var sourceDirectory = Path.Combine(_tempDir, "god-move-source");
+        Directory.CreateDirectory(sourceDirectory);
+        await File.WriteAllTextAsync(Path.Combine(sourceDirectory, "default.xbe"), "fake xbe content");
+        var isoPath = Path.Combine(_tempDir, "god-move-source.iso");
+        Assert.Equal(0, await XisoWriter.PackFromDirectoryAsync(sourceDirectory, isoPath));
+        var headerPath = SyntheticGodContainer.CreateFromIso(isoPath,
+            Path.Combine(_tempDir, "god-move", "58480813ABCDEF0123456789"), "GOD Move Test", 0x58480813);
+        var dataDirectory = headerPath + ".data";
+        var dataFile = Path.Combine(dataDirectory, "Data0000");
+        Assert.True(File.Exists(dataFile));
+
+        var orchestrator = CreateOrchestrator(new Mock<IFileExtractor>(), FileProcessingStatus.Converted,
+            integrityResult: true);
+
+        await orchestrator.TestFilesAsync(_tempDir, [headerPath], true, false, false,
+            new Progress<BatchOperationProgress>(), CloudRetrySkip, CancellationToken.None);
+
+        var movedHeader = Path.Combine(_tempDir, "_success", "58480813ABCDEF0123456789");
+        var movedData = Path.Combine(_tempDir, "_success", "58480813ABCDEF0123456789.data", "Data0000");
+        Assert.True(File.Exists(movedHeader));
+        Assert.True(File.Exists(movedData));
+        Assert.False(File.Exists(headerPath));
+        Assert.False(File.Exists(dataFile));
+        Assert.False(Directory.Exists(dataDirectory));
+    }
+
+    [Fact]
+    public async Task MoveImagePartsAsyncRollsBackMovedPartsWhenLaterPartFails()
+    {
+        var part1 = CreateTempFile("game.1.iso", "part 1");
+        var part2 = CreateTempFile("game.2.iso", "part 2");
+        var destination = Path.Combine(_tempDir, "moved");
+        var moveCalls = 0;
+        var fileMover = new Mock<IFileMover>();
+        fileMover.Setup(static m => m.MoveTestedFileAsync(It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string source, string folder, string _, CancellationToken _) =>
+            {
+                if (moveCalls++ == 1) throw new IOException("simulated move failure");
+                Directory.CreateDirectory(folder);
+                File.Move(source, Path.Combine(folder, Path.GetFileName(source)), true);
+                return Task.CompletedTask;
+            });
+        var orchestrator = CreateOrchestrator(new Mock<IFileExtractor>(), FileProcessingStatus.Converted,
+            fileMover: fileMover);
+        var method = typeof(OrchestratorService).GetMethod("MoveImagePartsAsync",
+            BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+        var task = (Task)method.Invoke(orchestrator,
+            [new[] { part1, part2 }, destination, "test move", CancellationToken.None])!;
+        await Assert.ThrowsAsync<IOException>(() => task);
+
+        Assert.True(File.Exists(part1));
+        Assert.True(File.Exists(part2));
+        Assert.Empty(Directory.Exists(destination) ? Directory.GetFiles(destination) : []);
+        Assert.Equal(3, moveCalls);
+    }
+
+    [Fact]
+    public async Task CopyCloudSourceToTempAsyncPreservesGodLayout()
+    {
+        var sourceDirectory = Path.Combine(_tempDir, "god-copy-source");
+        Directory.CreateDirectory(sourceDirectory);
+        await File.WriteAllTextAsync(Path.Combine(sourceDirectory, "default.xbe"), "fake xbe content");
+        var isoPath = Path.Combine(_tempDir, "god-copy-source.iso");
+        Assert.Equal(0, await XisoWriter.PackFromDirectoryAsync(sourceDirectory, isoPath));
+        var headerPath = SyntheticGodContainer.CreateFromIso(isoPath,
+            Path.Combine(_tempDir, "god-copy", "58480813ABCDEF0123456789"), "GOD Copy Test", 0x58480813);
+        var orchestrator = CreateOrchestrator(new Mock<IFileExtractor>(), FileProcessingStatus.Converted);
+        var method = typeof(OrchestratorService).GetMethod("CopyCloudSourceToTempAsync",
+            BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var progress = new CollectingProgress();
+
+        var task = (Task<(string? Path, string? TempDir)>)method.Invoke(orchestrator,
+        [
+            headerPath, 1, "XISOStudio_TestCopy", (Func<string, Task<CloudRetryResult>>)CloudRetrySkip, progress,
+            CancellationToken.None
+        ])!;
+        var (tempPath, tempDir) = await task;
+        try
+        {
+            Assert.NotNull(tempPath);
+            Assert.NotNull(tempDir);
+            Assert.Equal("58480813ABCDEF0123456789", Path.GetFileName(tempPath));
+            var copiedData = Path.Combine(tempDir, "58480813ABCDEF0123456789.data", "Data0000");
+            Assert.True(File.Exists(tempPath));
+            Assert.True(File.Exists(copiedData));
+        }
+        finally
+        {
+            if (tempDir != null && Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task CopyCloudSourceToTempAsyncPreservesSplitIsoPartNames()
+    {
+        var part1 = CreateTempFile("split.1.iso", "part 1");
+        CreateTempFile("split.2.iso", "part 2");
+        var orchestrator = CreateOrchestrator(new Mock<IFileExtractor>(), FileProcessingStatus.Converted);
+        var method = typeof(OrchestratorService).GetMethod("CopyCloudSourceToTempAsync",
+            BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var progress = new CollectingProgress();
+
+        var task = (Task<(string? Path, string? TempDir)>)method.Invoke(orchestrator,
+        [
+            part1, 7, "XISOStudio_TestCopy", (Func<string, Task<CloudRetryResult>>)CloudRetrySkip, progress,
+            CancellationToken.None
+        ])!;
+        var (tempPath, tempDir) = await task;
+        try
+        {
+            Assert.NotNull(tempPath);
+            Assert.NotNull(tempDir);
+            Assert.EndsWith(".1.iso", tempPath, StringComparison.Ordinal);
+            Assert.True(File.Exists(tempPath));
+            var secondPart = tempPath[..^".1.iso".Length] + ".2.iso";
+            Assert.True(File.Exists(secondPart));
+        }
+        finally
+        {
+            if (tempDir != null && Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+        }
+    }
+
+    #endregion
+
     #region Cloud Copy Path Tests
+
+    [Fact]
+    public async Task ConvertFilesAsyncExtensionlessStfsPackageIsConverted()
+    {
+        var packagePath = Path.Combine(_tempDir, "584109B7");
+        SyntheticStfsPackage.Create(packagePath, [new SyntheticStfsFile("default.xex", [1, 2, 3])], xblig: true);
+        string? capturedOutputName = null;
+        var xisoSharp = new Mock<IXisoSharpService>();
+        xisoSharp.Setup(static s => s.ConvertIsoAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<OutputFormat>(), It.IsAny<bool>(), It.IsAny<bool>(),
+                It.IsAny<IProgress<BatchOperationProgress>>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, string _, string outputName, OutputFormat _, bool _, bool _,
+                IProgress<BatchOperationProgress> _, CancellationToken _) =>
+            {
+                capturedOutputName = outputName;
+                return Task.FromResult(FileProcessingStatus.Converted);
+            });
+        var progress = new CollectingProgress();
+        var orchestrator = CreateOrchestrator(new Mock<IFileExtractor>(), FileProcessingStatus.Converted,
+            xisoSharp: xisoSharp);
+
+        await orchestrator.ConvertFilesAsync([packagePath], Path.Combine(_tempDir, "out"), false, false, false,
+            OutputFormat.Xiso, progress, CloudRetrySkip, CancellationToken.None);
+
+        Assert.Equal("584109B7.iso", capturedOutputName);
+        Assert.Contains(progress.Reports, static p => p.SuccessCount == 1);
+        Assert.True(File.Exists(packagePath));
+    }
 
     [Fact]
     public async Task ConvertFilesAsyncUnreadableFileTakesCloudCopyPathAndReportsFailure()

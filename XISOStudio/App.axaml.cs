@@ -211,6 +211,7 @@ public class App : Application
                 // Handle UI initialization failures
                 Log.Error(nullEx, "UI initialization error during startup");
                 await ReportExceptionAsync(nullEx, "Bug OnStartup - UI Initialization Error");
+                desktop.Shutdown(1);
             }
         }
         catch (SEHException sehEx)
@@ -224,6 +225,10 @@ public class App : Application
             {
                 Log.Fatal(fontEx, "Failed to handle font/rendering error during startup");
             }
+            finally
+            {
+                desktop.Shutdown(1);
+            }
         }
         catch (Exception ex)
         {
@@ -235,12 +240,17 @@ public class App : Application
             {
                 Log.Fatal(reportEx, "Failed to report startup error");
             }
+            finally
+            {
+                desktop.Shutdown(1);
+            }
         }
     }
 
     private async Task HandleFontRenderingErrorAsync(Exception ex)
     {
-        Log.Error(ex, "Font/Rendering error during startup");
+        Log.ForContext(BugReportSink.ReportedExternallyProperty, true)
+            .Error(ex, "Font/Rendering error during startup");
 
         var errorMessage =
             "The application encountered a font or rendering error during startup.\n\n" +
@@ -255,15 +265,24 @@ public class App : Application
             $"Technical details: {ex.GetType().Name}\n" +
             $"Error: {ex.Message}";
 
-        if (_messageBoxService != null)
+        try
         {
-            await _messageBoxService.ShowErrorAsync(errorMessage);
+            if (_messageBoxService != null)
+            {
+                await _messageBoxService.ShowErrorAsync(errorMessage);
+            }
         }
-
-        // Report this critical error directly as well: the process is about to shut
-        // down, so the fire-and-forget sink may not get a chance to deliver it.
-        TryReportFatal("Bug OnStartup - FontRenderingError", ex);
-        _desktop?.Shutdown(1);
+        catch (Exception displayEx)
+        {
+            Log.Information(displayEx, "Failed to show the font/rendering error dialog");
+        }
+        finally
+        {
+            // Report this critical error directly as well: the process is about to shut
+            // down, so the fire-and-forget sink may not get a chance to deliver it.
+            TryReportFatal("Bug OnStartup - FontRenderingError", ex);
+            _desktop?.Shutdown(1);
+        }
     }
 
     private static void OnDesktopExit(object? sender, ControlledApplicationLifetimeExitEventArgs e)
@@ -361,7 +380,8 @@ public class App : Application
                 return;
             }
 
-            Log.Fatal(exception, "AppDomain.UnhandledException");
+            Log.ForContext(BugReportSink.ReportedExternallyProperty, true)
+                .Fatal(exception, "AppDomain.UnhandledException");
             TryReportFatal("AppDomain.UnhandledException", exception);
         }
     }
@@ -464,7 +484,8 @@ public class App : Application
 
             if (isFatal)
             {
-                Log.Fatal(exception, "{Source}", source);
+                Log.ForContext(BugReportSink.ReportedExternallyProperty, true)
+                    .Fatal(exception, "{Source}", source);
                 TryReportFatal(source, exception);
             }
             else

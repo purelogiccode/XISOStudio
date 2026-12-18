@@ -26,7 +26,7 @@ public static class ImageExplorerFactory
 
             // Single-file STFS packages (XBLA/XBLIG) are extensionless, so probe their
             // XContent header before the extension-based dispatch.
-            if (StfsSharp.StfsPackage.IsStfsPackage(resolvedPath))
+            if (IsStfsPackageShareAware(resolvedPath))
                 return new StfsImageExplorer(resolvedPath, logger);
 
             var extension = Path.GetExtension(resolvedPath);
@@ -49,6 +49,32 @@ public static class ImageExplorerFactory
     }
 
     /// <summary>
+    /// Detects a single-file STFS package with a share-aware fallback so a package held open
+    /// for writing by another process still opens in the STFS explorer.
+    /// </summary>
+    /// <param name="path">Path of the file to probe.</param>
+    /// <returns><c>true</c> when the file is a readable STFS package; otherwise <c>false</c>.</returns>
+    private static bool IsStfsPackageShareAware(string path)
+    {
+        if (StfsSharp.StfsPackage.IsStfsPackage(path)) return true;
+        if (!File.Exists(path)) return false;
+
+        var extension = Path.GetExtension(path).ToLowerInvariant();
+        if (extension is ".cso" or ".cci" or ".zar" or ".chd") return false;
+
+        try
+        {
+            using var package = StfsSharp.StfsPackage.Open(path, FileShare.ReadWrite);
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
+                                       or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Resolves a GOD/SVOD <c>.data</c> directory or a parent folder holding exactly
     /// one GOD header to the canonical header path. Other paths are returned unchanged.
     /// </summary>
@@ -59,13 +85,15 @@ public static class ImageExplorerFactory
             return imagePath;
         }
 
-        if (GodHeader.TryReadVolume(imagePath, out var volume))
+        // Use a share-aware probe so resolving a .data folder or parent folder still works
+        // while another process (sync client, antivirus, copy) holds the header open.
+        if (GodHeader.TryReadVolume(imagePath, FileShare.ReadWrite, out var volume))
         {
             return volume.HeaderPath;
         }
 
         var headers = Directory.EnumerateFiles(imagePath, "*", SearchOption.TopDirectoryOnly)
-            .Where(static file => GodHeader.IsGodContainer(file))
+            .Where(static file => GodHeader.TryReadVolume(file, FileShare.ReadWrite, out _))
             .Take(2)
             .ToList();
         return headers.Count == 1 ? headers[0] : imagePath;

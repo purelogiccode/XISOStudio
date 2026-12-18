@@ -145,6 +145,7 @@ internal sealed class ChdImageExplorer : IImageExplorer
                 NamePolicy = ExtractNamePolicy.Sanitize
             };
 
+            using var libraryScope = XisoLibraryScope.Enter();
             return XisoReader.UnpackImage(_stream, _imageName, destinationDirectory, token,
                 options: options, progress: progress);
         }

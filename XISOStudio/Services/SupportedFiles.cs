@@ -28,7 +28,9 @@ public static class SupportedFiles
         var extension = Path.GetExtension(path).ToLowerInvariant();
         if (extension is ".iso" or ".xiso" or ".img" or ".zip" or ".7z" or ".rar")
         {
-            return true;
+            // A split ISO set is converted through its .1.iso part; continuation parts are
+            // not independent images.
+            return !extension.Equals(".iso", StringComparison.Ordinal) || !IsSplitContinuationPart(path);
         }
 
         return extension.Length == 0 && File.Exists(path) && StfsSharp.StfsPackage.IsStfsPackage(path);

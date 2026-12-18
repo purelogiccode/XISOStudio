@@ -451,6 +451,27 @@ public class SupportedFilesTests
     }
 
     [Fact]
+    public void IsConvertibleExcludesSplitIsoContinuationParts()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"SupportedFilesSplitIso_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var part1 = Path.Combine(directory, "game.1.iso");
+        var part2 = Path.Combine(directory, "game.2.iso");
+        File.WriteAllText(part1, "part 1");
+        File.WriteAllText(part2, "part 2");
+
+        try
+        {
+            Assert.True(SupportedFiles.IsConvertible(part1));
+            Assert.False(SupportedFiles.IsConvertible(part2));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void IsConvertibleNullThrowsNullReferenceException()
     {
         Assert.Throws<NullReferenceException>(static () => SupportedFiles.IsConvertible(null!));

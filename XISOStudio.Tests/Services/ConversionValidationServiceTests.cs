@@ -132,4 +132,30 @@ public sealed class ConversionValidationServiceTests : IDisposable
         Assert.True(filtered.Passed);
         Assert.Empty(filtered.Issues);
     }
+
+    [Fact]
+    public void NestedSystemUpdateFolderIsIgnoredWhenRequested()
+    {
+        var sourceDirectory = Path.Combine(_tempRoot, "nested-su-source");
+        Directory.CreateDirectory(sourceDirectory);
+        File.WriteAllText(Path.Combine(sourceDirectory, "default.xbe"), "fake xbe content");
+        var nestedUpdate = Directory.CreateDirectory(Path.Combine(sourceDirectory, "media", "$SystemUpdate")).FullName;
+        File.WriteAllText(Path.Combine(nestedUpdate, "system.bin"), "update payload");
+        File.WriteAllText(Path.Combine(sourceDirectory, "media", "data.bin"), "hello");
+        var source = Path.Combine(_tempRoot, "nested-su.iso");
+        Assert.Equal(0, XisoWriter.PackFromDirectory(sourceDirectory, source));
+
+        var output = PackFrom("nested-su-output", static directory =>
+        {
+            File.WriteAllText(Path.Combine(directory, "default.xbe"), "fake xbe content");
+            Directory.CreateDirectory(Path.Combine(directory, "media"));
+            File.WriteAllText(Path.Combine(directory, "media", "data.bin"), "hello");
+        });
+
+        Assert.False(_service.ValidateConversion(source, output, verifyChecksums: false).Passed);
+        var filtered = _service.ValidateConversion(source, output, verifyChecksums: false,
+            ignoreSystemUpdate: true);
+        Assert.True(filtered.Passed);
+        Assert.Empty(filtered.Issues);
+    }
 }

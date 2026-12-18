@@ -30,6 +30,7 @@ public sealed class XisoSplitService : IXisoSplitService
             _logger.Information("Splitting '{ImagePath}' into parts of {PartSize}...", imagePath,
                 Formatter.FormatBytes(partSizeBytes));
 
+            using var libraryScope = XisoLibraryScope.Enter();
             var parts = XisoReader.SplitXiso(imagePath, outputBase, partSizeBytes, token);
 
             _logger.Information("Split '{ImagePath}' into {PartCount} part(s).", imagePath, parts.Count);
@@ -61,6 +62,7 @@ public sealed class XisoSplitService : IXisoSplitService
             _logger.Information("Joining split image starting at '{FirstPart}' into '{OutputPath}'...",
                 firstPartPath, outputPath);
 
+            using var libraryScope = XisoLibraryScope.Enter();
             var joinedPath = XisoReader.JoinSplitXiso(firstPartPath, outputPath, token);
 
             var audit = XisoReader.AuditXiso(joinedPath, requireOptimizedTag: false);

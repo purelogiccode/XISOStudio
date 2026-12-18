@@ -346,6 +346,23 @@ public sealed class ChdServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ExistingOutputFileIsReplacedRepeatedlyWithoutLingeringVerificationHandle()
+    {
+        var isoPath = CreateOptimizedXiso();
+        var service = CreateService();
+        var outputFolder = Path.Combine(_tempRoot, "out");
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var status = await service.ConvertIsoToChdAsync(isoPath, outputFolder, "game.chd", false, true,
+                new Progress<BatchOperationProgress>(), CancellationToken.None);
+            Assert.Equal(FileProcessingStatus.Converted, status);
+        }
+
+        AssertValidDvdChd(Path.Combine(outputFolder, "game.chd"));
+    }
+
+    [Fact]
     public async Task ExistingOutputFileIsReplaced()
     {
         var isoPath = CreateOptimizedXiso();

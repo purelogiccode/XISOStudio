@@ -218,6 +218,15 @@ public class ChdService : IChdService
                 fileName);
             return FileProcessingStatus.Failed;
         }
+        catch (Exception ex) when (PathHelper.IsFileTooLargeError(ex))
+        {
+            DeletePartialOutput(outputPath);
+            _logger.Information(ex,
+                "The output CHD is too large for the destination filesystem while converting '{FileName}'.\n\n" +
+                "The destination cannot store a single file of this size (FAT32, for example, is limited to 4 GB). " +
+                "Please choose an output folder on a filesystem that supports large files, then try again.", fileName);
+            return FileProcessingStatus.Failed;
+        }
         catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
         {
             DeletePartialOutput(outputPath);
@@ -305,20 +314,30 @@ public class ChdService : IChdService
             ? "Verifying CHD output (every hunk and checksum)..."
             : "Checking CHD output...");
 
-        using var stream = new FileStream(outputPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024);
-        var result = Chd.CheckFile(stream, Path.GetFileName(outputPath), checkIntegrity,
-            checkIntegrity ? CreateVerifyProgressAdapter(progress) : null, token);
+        bool verified;
+        ChdError verifyError;
+        uint? version;
+        string? sha1Hex;
+        using (var stream = new FileStream(outputPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024))
+        {
+            var result = Chd.CheckFile(stream, Path.GetFileName(outputPath), checkIntegrity,
+                checkIntegrity ? CreateVerifyProgressAdapter(progress) : null, token);
+            verified = result.IsSuccess;
+            verifyError = result.Error;
+            version = result.Version;
+            sha1Hex = result.Sha1Hex;
+        }
 
-        if (!result.IsSuccess)
+        if (!verified)
         {
             _logger.Information("CHD verification failed for '{FileName}': {Error}", fileName,
-                result.Error.GetMessage());
+                verifyError.GetMessage());
             DeletePartialOutput(outputPath);
             return FileProcessingStatus.Failed;
         }
 
         _logger.Information("Successfully converted '{FileName}' to CHD (V{Version}, SHA1: {Sha1}).",
-            fileName, result.Version, result.Sha1Hex);
+            fileName, version, sha1Hex);
         return FileProcessingStatus.Converted;
     }
 

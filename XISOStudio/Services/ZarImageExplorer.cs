@@ -253,6 +253,7 @@ internal sealed class ZarImageExplorer : IImageExplorer
     {
         try
         {
+            using var libraryScope = XisoLibraryScope.Enter();
             return XisoZarchive.ExtractZar(_archivePath, destinationDirectory, ExtractNamePolicy.Sanitize,
                 skipExisting, progress, token);
         }

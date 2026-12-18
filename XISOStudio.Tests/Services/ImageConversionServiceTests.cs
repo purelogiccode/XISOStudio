@@ -49,6 +49,25 @@ public sealed class ImageConversionServiceTests : IDisposable
         return isoPath;
     }
 
+    private string CreateIsoWithUnpatchedMediaEnableXbe()
+    {
+        var sourceDirectory = Path.Combine(_tempRoot, "source-media");
+        Directory.CreateDirectory(sourceDirectory);
+        byte[] pattern = [0xE8, 0xCA, 0xFD, 0xFF, 0xFF, 0x85, 0xC0, 0x7D];
+        var xbe = new byte[8192];
+        "XBEH"u8.CopyTo(xbe);
+        pattern.CopyTo(xbe, 0x100);
+        File.WriteAllBytes(Path.Combine(sourceDirectory, "default.xbe"), xbe);
+
+        var isoPath = Path.Combine(_tempRoot, "media.iso");
+        using (XisoLibraryScope.Enter())
+        {
+            Assert.Equal(0, XisoWriter.PackFromDirectory(sourceDirectory, isoPath));
+        }
+
+        return isoPath;
+    }
+
     private async Task AssertDecompressedAsync(string sourcePath, string expectedIsoPath)
     {
         var outputFolder = Path.Combine(_tempRoot, "out");
@@ -98,6 +117,16 @@ public sealed class ImageConversionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ZarIsDecompressedToIsoWithoutApplyingXbeMediaEnablePatch()
+    {
+        var isoPath = CreateIsoWithUnpatchedMediaEnableXbe();
+        var zarPath = Path.Combine(_tempRoot, "media.zar");
+        Assert.True(XisoZarchive.CreateZar(isoPath, zarPath, quiet: true));
+
+        await AssertDecompressedAsync(zarPath, isoPath);
+    }
+
+    [Fact]
     public async Task ChdIsDecompressedToIso()
     {
         var isoPath = CreateIso();
@@ -120,6 +149,25 @@ public sealed class ImageConversionServiceTests : IDisposable
             discCount: 1);
 
         await AssertDecompressedAsync(header, isoPath);
+    }
+
+    [Fact]
+    public async Task SplitIsoFirstPartIsDecompressedInsteadOfSkipped()
+    {
+        var isoPath = CreateIso();
+        var partSize = Math.Max(2048, new FileInfo(isoPath).Length / 2 / 2048 * 2048);
+        var parts = XisoReader.SplitXiso(isoPath, Path.Combine(_tempRoot, "split"), partSize);
+        Assert.True(parts.Count >= 2);
+
+        var outputFolder = Path.Combine(_tempRoot, "out");
+        var status = await _service.DecompressToIsoAsync(parts[0], outputFolder, "result.iso", true,
+            new Progress<BatchOperationProgress>(), CancellationToken.None);
+
+        Assert.Equal(FileProcessingStatus.Converted, status);
+        var outputPath = Path.Combine(outputFolder, "result.iso");
+        Assert.True(File.Exists(outputPath));
+        Assert.Equal(XisoChecksum.ComputeImageChecksumHex(isoPath),
+            XisoChecksum.ComputeImageChecksumHex(outputPath));
     }
 
     [Fact]

@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Globalization;
+using System.Text;
 using XISOStudio.Interfaces;
 using XISOStudio.Models;
 using XISOSharp;
@@ -6,6 +8,7 @@ using Serilog;
 using XISOSharp.Models;
 using GodHeader = StfsSharp.GodHeader;
 using GodTitleInfo = StfsSharp.Models.GodTitleInfo;
+using GodVolumeInfo = StfsSharp.Models.GodVolumeInfo;
 
 namespace XISOStudio.Services;
 
@@ -113,6 +116,7 @@ internal sealed class XisoImageExplorer : IImageExplorer
                 NamePolicy = ExtractNamePolicy.Sanitize
             };
 
+            using var libraryScope = XisoLibraryScope.Enter();
             return _image.Extract(destinationDirectory, options, progress, token);
         }
         catch (Exception ex)
@@ -131,19 +135,106 @@ internal sealed class XisoImageExplorer : IImageExplorer
         }
     }
 
+    /// <summary>
+    /// Reads GOD/SVOD title metadata, falling back to a share-aware direct header read when
+    /// StfsSharp's path-based reader cannot open a locked header.
+    /// </summary>
+    /// <returns>The parsed title metadata, or <c>null</c> when the image is not a readable GOD container.</returns>
+    private GodTitleInfo? ReadGodTitle()
+    {
+        if (GodHeader.TryReadTitle(_image.Path, out GodTitleInfo? title))
+        {
+            return title;
+        }
+
+        try
+        {
+            // StfsSharp 1.0.0's TryReadTitle opens with FileShare.Read, which conflicts with
+            // a writer (sync client, antivirus, copy). Resolve through the share-aware volume
+            // reader and parse the same fixed XContent header fields.
+            if (!GodHeader.TryReadVolume(_image.Path, FileShare.ReadWrite, out GodVolumeInfo? volume))
+            {
+                return null;
+            }
+
+            using var stream = new FileStream(volume.HeaderPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
+                4096, FileOptions.RandomAccess);
+            if (stream.Length < GodHeader.MinimumHeaderLength) return null;
+
+            var header = new byte[GodHeader.MinimumHeaderLength];
+            stream.ReadExactly(header);
+
+            var signature = BinaryPrimitives.ReadUInt32BigEndian(header);
+            if (signature is not (0x434F4E20 or 0x4C495645 or 0x50495253)) return null;
+
+            var contentType = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(0x344));
+            if (contentType is not (0x7000 or 0x4000)) return null;
+
+            var titleId = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(GodHeader.TitleIdOffset));
+            var titleName = DecodeXContentTitleName(
+                header.AsSpan(GodHeader.TitleNameOffset, GodHeader.TitleNameLength));
+            if (titleName.Length == 0)
+            {
+                titleName = titleId.ToString("X8", CultureInfo.InvariantCulture);
+            }
+
+            return new GodTitleInfo(
+                volume.HeaderPath,
+                titleName,
+                titleId,
+                $"0x{titleId:X8}",
+                header[GodHeader.DiscNumberOffset],
+                header[GodHeader.DiscCountOffset]);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+                                       or NotSupportedException or ArgumentException)
+        {
+            _logger?.Information(ex, "Could not read GOD title metadata from '{ImagePath}': {Reason}",
+                _image.Path, ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Decodes and sanitizes the fixed 0x80-byte UTF-16BE XContent title-name field the same
+    /// way StfsSharp does.
+    /// </summary>
+    /// <param name="bytes">Raw title-name bytes.</param>
+    /// <returns>The FATX-safe title name, possibly empty.</returns>
+    private static string DecodeXContentTitleName(ReadOnlySpan<byte> bytes)
+    {
+        var value = Encoding.BigEndianUnicode.GetString(bytes);
+        var nul = value.IndexOf('\0', StringComparison.Ordinal);
+        if (nul >= 0) value = value[..nul];
+        value = value.Trim();
+
+        var builder = new StringBuilder(value.Length);
+        foreach (var c in value)
+        {
+            if (c >= 0x80 || char.IsControl(c)) continue;
+            builder.Append(c is '\\' or '/' or ':' or '*' or '?' or '"' or '<' or '>' or '|' ? '_' : c);
+        }
+
+        return builder.ToString().Trim().TrimEnd('.', ' ');
+    }
+
     /// <inheritdoc/>
     public ImageMetadata GetMetadata()
     {
         try
         {
-            GodTitleInfo? god = GodHeader.TryReadTitle(_image.Path, out GodTitleInfo? godTitle) ? godTitle : null;
+            GodTitleInfo? god = ReadGodTitle();
 
             TitleInfo? title = null;
             try
             {
-                title = _image.GetTitleInfo();
+                // Read through a share-aware stream so metadata still works while another
+                // process (sync client, antivirus, copy) holds the image open for writing.
+                using Stream imageStream = XisoReader.OpenImageStream(_image.Path, FileShare.ReadWrite);
+                title = XisoReader.GetTitleInfo(imageStream, _image.Path);
             }
-            catch (Exception ex) when (ImageErrorClassifier.IsUserInputImageError(ex))
+            catch (Exception ex) when (ImageErrorClassifier.IsUserInputImageError(ex)
+                                       || ImageErrorClassifier.IsEnvironmentalIoError(ex))
             {
                 // A corrupt root executable/XDBF resource must not hide the rest of the
                 // image metadata (or break the explorer).
@@ -224,7 +315,13 @@ internal sealed class XisoImageExplorer : IImageExplorer
                 details.Add(new ImageMetadataDetail("Volume", "Invalid"));
             }
 
-            details.Add(new ImageMetadataDetail("Optimized tag", _image.IsOptimized ? "Present" : "Not present"));
+            bool isOptimized;
+            using (Stream imageStream = XisoReader.OpenImageStream(_image.Path, FileShare.ReadWrite))
+            {
+                isOptimized = XisoReader.IsOptimizedImage(imageStream);
+            }
+
+            details.Add(new ImageMetadataDetail("Optimized tag", isOptimized ? "Present" : "Not present"));
             details.Add(new ImageMetadataDetail("Parts",
                 _image.Source.Parts.Count.ToString(CultureInfo.InvariantCulture)));
 
@@ -332,7 +429,9 @@ internal sealed class XisoImageExplorer : IImageExplorer
     {
         try
         {
-            return XbeAssets.GetImage(_image.Path, ImagePaths.Normalize(internalPath), kind);
+            var normalized = ImagePaths.Normalize(internalPath);
+            byte[] executable = _image.ReadFile(normalized);
+            return XbeAssets.GetImage(executable, Path.GetFileName(normalized), kind);
         }
         catch (Exception ex) when (ImageErrorClassifier.IsUserInputImageError(ex)
                                    || ImageErrorClassifier.IsEnvironmentalIoError(ex))

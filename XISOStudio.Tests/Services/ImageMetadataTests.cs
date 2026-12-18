@@ -240,6 +240,41 @@ public sealed class ImageMetadataTests : IDisposable
     }
 
     [Fact]
+    public void XisoExplorer_ReadsMetadataAndXbeAssetsWhileImageIsHeldOpenForWriting()
+    {
+        var isoPath = CreateXbeXiso("in-use-metadata.iso");
+        using var writer = new FileStream(isoPath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+        using var explorer = ImageExplorerFactory.Open(isoPath);
+
+        var metadata = explorer.GetMetadata();
+
+        Assert.Equal("Metadata Test", metadata.TitleName);
+        Assert.Equal("0x4D530123", metadata.TitleIdHex);
+        Assert.Equal("/default.xbe", metadata.ExecutablePath);
+        var image = explorer.GetXbeImage("/default.xbe", XbeImageKind.Logo);
+        Assert.NotNull(image);
+        Assert.NotNull(image.Png);
+    }
+
+    [Fact]
+    public void GodExplorer_ReadsMetadataWhileHeaderIsHeldOpenForWriting()
+    {
+        var header = CreateGod(out var dataDirectory);
+        using var writer = new FileStream(header, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+
+        foreach (var path in new[] { header, dataDirectory, Path.GetDirectoryName(header)! })
+        {
+            using var explorer = ImageExplorerFactory.Open(path);
+            var metadata = explorer.GetMetadata();
+
+            Assert.Equal("GOD Metadata Test", metadata.TitleName);
+            Assert.Equal("0x58480813", metadata.TitleIdHex);
+            Assert.Equal(1u, metadata.DiscNumber);
+            Assert.Equal(2u, metadata.DiscCount);
+        }
+    }
+
+    [Fact]
     public void ImageExplorerFactory_MissingFileStillThrowsFileNotFoundException()
     {
         var missing = Path.Combine(_tempRoot, "missing.iso");

@@ -12,6 +12,13 @@ namespace XISOStudio.Services;
 /// </summary>
 public class BugReportSink : ILogEventSink
 {
+    /// <summary>
+    /// Log-event property marking an event that the caller has already submitted to the
+    /// bug report service directly (for example during fatal shutdown paths where the
+    /// fire-and-forget sink may not finish before the process exits).
+    /// </summary>
+    internal const string ReportedExternallyProperty = "ReportedExternally";
+
     private readonly Func<IBugReportService?> _bugReportServiceAccessor;
     private readonly IFormatProvider? _formatProvider;
     private readonly LogEventLevel _minimumLevel;
@@ -53,6 +60,9 @@ public class BugReportSink : ILogEventSink
             // Avalonia's internal diagnostics are captured for the log viewer and the log file,
             // but framework warnings are not application defects and must not be auto-reported.
             if (IsFrameworkEvent(logEvent)) return;
+
+            // Fatal paths report once synchronously; skip the fire-and-forget duplicate.
+            if (logEvent.Properties.ContainsKey(ReportedExternallyProperty)) return;
 
             var bugReportService = _bugReportServiceAccessor();
             if (bugReportService is null) return;

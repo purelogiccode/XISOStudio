@@ -46,8 +46,9 @@ public sealed class ConversionValidationService : IConversionValidationService
     }
 
     /// <summary>
-    /// Returns true for a missing-output entry that lives inside the removed
-    /// <c>$SystemUpdate</c> folder.
+    /// Returns true for a missing-output entry that lives inside a removed
+    /// <c>$SystemUpdate</c> folder at any depth (the library filter matches the folder
+    /// name in any directory, not only at the image root).
     /// </summary>
     /// <param name="issue">Validation issue to classify.</param>
     /// <returns><c>true</c> when the issue is an expected <c>$SystemUpdate</c> removal.</returns>
@@ -55,8 +56,8 @@ public sealed class ConversionValidationService : IConversionValidationService
     {
         if (issue.Type != ValidationIssueType.MissingInOutput) return false;
 
-        var path = issue.Path.Replace('\\', '/').TrimStart('/');
-        return path.Equals(SystemUpdateFolder, StringComparison.OrdinalIgnoreCase)
-               || path.StartsWith(SystemUpdateFolder + "/", StringComparison.OrdinalIgnoreCase);
+        var segments = issue.Path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return segments.Any(static segment =>
+            segment.Equals(SystemUpdateFolder, StringComparison.OrdinalIgnoreCase));
     }
 }

@@ -5,7 +5,6 @@ using Avalonia.Controls;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
-using Serilog;
 using XISOStudio.Models;
 using XISOStudio.Services;
 
@@ -47,8 +46,12 @@ public partial class MainWindow
     {
         try
         {
+            if (IsCurrentOperationCanceled()) return CloudRetryResult.Cancel;
+
             return await Dispatcher.UIThread.InvokeAsync(async () =>
             {
+                if (IsCurrentOperationCanceled()) return CloudRetryResult.Cancel;
+
                 var result = await _messageBoxService.ShowAsync(
                     $"The file '{fileName}' is stored in the cloud and needs to be downloaded.\n\n" +
                     "• Click 'Yes' to Retry.\n" +
@@ -58,6 +61,7 @@ public partial class MainWindow
                     UiMessageBoxButton.YesNoCancel,
                     UiMessageBoxImage.Information);
 
+                if (IsCurrentOperationCanceled()) return CloudRetryResult.Cancel;
                 return result switch
                 {
                     UiMessageBoxResult.Yes => CloudRetryResult.Retry,
@@ -68,8 +72,26 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            _logger.Error(ex, "Error while asking how to handle cloud file {FileName}", fileName);
+            // A dialog/picker failure is environmental; do not generate a bug report.
+            _logger.Information(ex, "Error while asking how to handle cloud file {FileName}", fileName);
             return CloudRetryResult.Cancel;
+        }
+    }
+
+    /// <summary>
+    /// Returns true when the active batch was canceled or the window is being force-closed.
+    /// </summary>
+    /// <returns><c>true</c> when no interactive cloud retry prompt should be shown.</returns>
+    private bool IsCurrentOperationCanceled()
+    {
+        if (_isForceClosing) return true;
+        try
+        {
+            return _cts.IsCancellationRequested;
+        }
+        catch (ObjectDisposedException)
+        {
+            return true;
         }
     }
 
@@ -129,7 +151,8 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "Error in method AboutMenuItem_ClickAsync");
+            // A dialog failure is environmental, not an application defect.
+            _logger.Information(ex, "About dialog could not be shown");
         }
     }
 
@@ -141,6 +164,39 @@ public partial class MainWindow
     private void ShowErrorSafe(string message)
     {
         _ = ShowErrorSafeAsync(message);
+    }
+
+    /// <summary>
+    /// Runs an async UI action with a final exception barrier so an <c>async void</c>
+    /// handler can never surface an unhandled dispatcher exception.
+    /// </summary>
+    /// <param name="action">Action to run.</param>
+    /// <param name="actionName">Short description used for logging and the error dialog.</param>
+    private async Task RunUiActionAsync(Func<Task> action, string actionName)
+    {
+        try
+        {
+            await action();
+        }
+        catch (OperationCanceledException ex)
+        {
+            _logger.Debug(ex, "UI action was canceled: {Action}", actionName);
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+        {
+            await ShowMissingComponentErrorAsync(ex, actionName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException
+                                       or ArgumentException)
+        {
+            _logger.Information(ex, "Could not {Action}: {Reason}", actionName, ex.Message);
+            await ShowErrorSafeAsync($"Could not {actionName}: {ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, "Failed to {Action}", actionName);
+            await ShowErrorSafeAsync($"Failed to {actionName}: {ex.Message}");
+        }
     }
 
     /// <summary>Shows an error message box, logging (not throwing) when the dialog itself fails.</summary>
@@ -182,7 +238,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            _logger.Error(ex, "Error opening the donation page");
+            _logger.Information(ex, "Error opening the donation page");
             ShowErrorSafe($"Unable to open the donation page: {ex.Message}");
         }
     }
@@ -425,6 +481,38 @@ public partial class MainWindow
         {
             _logger.Debug(ex, "Error while updating the processing timer UI");
         }
+    }
+
+    /// <summary>
+    /// Marks a focused explorer/recovery action as the active operation so window close
+    /// waits for it and Cancel can stop it, and swaps in a fresh cancellation token.
+    /// </summary>
+    /// <returns>The completion source and cancellation token for the operation.</returns>
+    private (TaskCompletionSource Completed, CancellationToken Token) BeginExclusiveOperation()
+    {
+        var completed = new TaskCompletionSource();
+        _operationCompletedTcs = completed;
+        _isOperationRunning = true;
+        var cts = new CancellationTokenSource();
+        var oldCts = Interlocked.Exchange(ref _cts, cts);
+        try
+        {
+            oldCts.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger.Debug(ex, "Cancellation token source was already disposed");
+        }
+
+        return (completed, cts.Token);
+    }
+
+    /// <summary>Clears the active-operation state after a focused action finishes.</summary>
+    /// <param name="completed">Completion source returned by <see cref="BeginExclusiveOperation"/>.</param>
+    private void EndExclusiveOperation(TaskCompletionSource completed)
+    {
+        _isOperationRunning = false;
+        completed.TrySetResult();
     }
 
     /// <summary>Enables or disables the navigation and settings controls for a running operation.</summary>

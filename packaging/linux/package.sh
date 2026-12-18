@@ -49,6 +49,8 @@ if [[ ! -f "$icon" ]]; then
 fi
 
 mkdir -p "$output_dir"
+# appimagetool's fallback runs from a temporary directory, so the output path must be absolute.
+output_dir="$(cd -- "$output_dir" && pwd)"
 work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
 
@@ -120,6 +122,7 @@ rm -f "$appimage_path"
 export ARCH="$arch"
 if ! "$appimagetool" --appimage-extract-and-run --no-appstream "$appdir" "$appimage_path"; then
     echo "Direct appimagetool run failed; retrying with extracted runtime." >&2
+    rm -f "$appimage_path"
     (cd "$work_dir" && rm -rf squashfs-root && "$appimagetool" --appimage-extract >/dev/null)
     (cd "$work_dir" && ARCH="$arch" ./squashfs-root/AppRun --no-appstream "$appdir" "$appimage_path")
 fi

@@ -23,6 +23,14 @@ namespace XISOStudio.Services;
 /// </summary>
 public class XisoIntegrityService : IXisoIntegrityService
 {
+    /// <summary>Outcome of a format-specific integrity test.</summary>
+    private enum IntegrityOutcome
+    {
+        Passed,
+        InvalidImage,
+        Unavailable
+    }
+
     private readonly ILogger _logger;
 
     /// <summary>
@@ -54,43 +62,43 @@ public class XisoIntegrityService : IXisoIntegrityService
             {
                 // Single-file STFS packages (XBLA/XBLIG) are validated through their SHA-1
                 // hash tree instead of the XDVDFS audit.
-                if (StfsPackage.IsStfsPackage(isoPath))
+                if (IsStfsPackageShareAware(isoPath))
                 {
-                    var stfsPassed = TestStfsIntegrity(isoPath, progress, token);
-                    if (!stfsPassed && File.Exists(isoPath)) ReportInvalidIso(progress);
-                    return stfsPassed;
+                    var stfsOutcome = TestStfsIntegrity(isoPath, progress, token);
+                    if (stfsOutcome == IntegrityOutcome.InvalidImage) ReportInvalidIso(progress);
+                    return stfsOutcome == IntegrityOutcome.Passed;
                 }
 
                 if (Path.GetExtension(isoPath).Equals(".zar", StringComparison.OrdinalIgnoreCase))
                 {
-                    var zarPassed = TestZarIntegrity(isoPath, performDeepScan, progress, token);
-                    // A file that vanished or cannot be opened is missing, not an invalid
-                    // image, so it must not count toward the "not valid Xbox ISOs" warning.
-                    if (!zarPassed && File.Exists(isoPath)) ReportInvalidIso(progress);
-                    return zarPassed;
+                    var zarOutcome = TestZarIntegrity(isoPath, performDeepScan, progress, token);
+                    // A file that vanished or cannot be opened is missing/unavailable, not
+                    // an invalid image, so it must not count toward the warning.
+                    if (zarOutcome == IntegrityOutcome.InvalidImage) ReportInvalidIso(progress);
+                    return zarOutcome == IntegrityOutcome.Passed;
                 }
 
                 if (Path.GetExtension(isoPath).Equals(".chd", StringComparison.OrdinalIgnoreCase))
                 {
-                    var chdPassed = TestChdIntegrity(isoPath, performDeepScan, progress, token);
-                    // Same as ZAR: only a readable-but-invalid image is counted.
-                    if (!chdPassed && File.Exists(isoPath)) ReportInvalidIso(progress);
-                    return chdPassed;
+                    var chdOutcome = TestChdIntegrity(isoPath, performDeepScan, progress, token);
+                    if (chdOutcome == IntegrityOutcome.InvalidImage) ReportInvalidIso(progress);
+                    return chdOutcome == IntegrityOutcome.Passed;
                 }
 
                 if (Path.GetExtension(isoPath).Equals(CciFormat.Extension, StringComparison.OrdinalIgnoreCase))
                 {
-                    var cciPassed = TestCciIntegrity(isoPath, performDeepScan, progress, token);
-                    // Same as ZAR/CHD: only a readable-but-invalid image is counted.
-                    if (!cciPassed && File.Exists(isoPath)) ReportInvalidIso(progress);
-                    return cciPassed;
+                    var cciOutcome = TestCciIntegrity(isoPath, performDeepScan, progress, token);
+                    if (cciOutcome == IntegrityOutcome.InvalidImage) ReportInvalidIso(progress);
+                    return cciOutcome == IntegrityOutcome.Passed;
                 }
 
                 _logger.Information("Starting structural integrity test for: {FileName}", fileName);
                 _logger.Information(
                     "Note: This verifies filesystem structure and readability, not data checksums.");
 
-                // 1. Optional deep surface scan: read the entire image sequentially to test physical media
+                // 1. Optional deep surface scan: read the entire image sequentially to test physical media.
+                // Actual read/truncation failures count as invalid; environmental open errors
+                // propagate to the outer environmental catch and stay uncounted.
                 if (performDeepScan && !PerformSurfaceScan(isoPath, progress, token))
                 {
                     ReportInvalidIso(progress);
@@ -168,6 +176,33 @@ public class XisoIntegrityService : IXisoIntegrityService
     }
 
     /// <summary>
+    /// Detects a single-file STFS package with a share-aware fallback so a package held open
+    /// for writing by another process is still validated as STFS instead of being audited as
+    /// an invalid sector image.
+    /// </summary>
+    /// <param name="path">Path of the file to probe.</param>
+    /// <returns><c>true</c> when the file is a readable STFS package; otherwise <c>false</c>.</returns>
+    private static bool IsStfsPackageShareAware(string path)
+    {
+        if (StfsPackage.IsStfsPackage(path)) return true;
+        if (!File.Exists(path)) return false;
+
+        var extension = Path.GetExtension(path).ToLowerInvariant();
+        if (extension is ".cso" or ".cci" or ".zar" or ".chd") return false;
+
+        try
+        {
+            using var package = StfsPackage.Open(path, FileShare.ReadWrite);
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
+                                       or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Signals that the failed test was caused by an invalid image, so the UI can count
     /// genuinely invalid files instead of treating every failure as one.
     /// </summary>
@@ -186,7 +221,7 @@ public class XisoIntegrityService : IXisoIntegrityService
     /// <param name="progress">Receives progress updates during validation.</param>
     /// <param name="token">Token used to cancel the validation.</param>
     /// <returns><c>true</c> when every hash and block chain matched; otherwise <c>false</c>.</returns>
-    private bool TestStfsIntegrity(string packagePath, IProgress<BatchOperationProgress> progress,
+    private IntegrityOutcome TestStfsIntegrity(string packagePath, IProgress<BatchOperationProgress> progress,
         CancellationToken token)
     {
         var fileName = Path.GetFileName(packagePath);
@@ -199,10 +234,20 @@ public class XisoIntegrityService : IXisoIntegrityService
         {
             package = StfsPackage.Open(packagePath, FileShare.ReadWrite);
         }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        catch (UnauthorizedAccessException ex)
         {
             _logger.Information(ex, "STFS package could not be opened: {FileName}", fileName);
-            return false;
+            return IntegrityOutcome.Unavailable;
+        }
+        catch (InvalidDataException ex)
+        {
+            _logger.Information(ex, "STFS package is invalid: {FileName}", fileName);
+            return IntegrityOutcome.InvalidImage;
+        }
+        catch (IOException ex)
+        {
+            _logger.Information(ex, "STFS package could not be read: {FileName}", fileName);
+            return IntegrityOutcome.Unavailable;
         }
 
         using (package)
@@ -218,14 +263,14 @@ public class XisoIntegrityService : IXisoIntegrityService
                     _logger.Information("  - {Area}: {Reason}", issue.Area, issue.Reason);
                 }
 
-                return false;
+                return IntegrityOutcome.InvalidImage;
             }
 
             _logger.Information(
                 "STFS package is valid ({FilesChecked} files, {BlocksChecked} blocks, {TablesChecked} hash tables, {BytesChecked} checked).",
                 report.FilesChecked, report.BlocksChecked, report.HashTablesChecked,
                 Formatter.FormatBytes(report.BytesChecked));
-            return true;
+            return IntegrityOutcome.Passed;
         }
     }
 
@@ -239,7 +284,7 @@ public class XisoIntegrityService : IXisoIntegrityService
     /// <param name="progress">Receives progress updates during the test.</param>
     /// <param name="token">Token used to cancel the test.</param>
     /// <returns><c>true</c> when the CCI container and filesystem pass the test; otherwise <c>false</c>.</returns>
-    private bool TestCciIntegrity(string cciPath, bool performDeepScan,
+    private IntegrityOutcome TestCciIntegrity(string cciPath, bool performDeepScan,
         IProgress<BatchOperationProgress> progress, CancellationToken token)
     {
         var fileName = Path.GetFileName(cciPath);
@@ -256,7 +301,7 @@ public class XisoIntegrityService : IXisoIntegrityService
         {
             _logger.Information("CCI image could not be opened ({Error}): {FileName}",
                 openError.ToMessage(), fileName);
-            return false;
+            return IsCciUnavailable(openError) ? IntegrityOutcome.Unavailable : IntegrityOutcome.InvalidImage;
         }
 
         using (cci)
@@ -282,7 +327,9 @@ public class XisoIntegrityService : IXisoIntegrityService
                     }
                 }
 
-                return false;
+                return IsCciUnavailable(validationError)
+                    ? IntegrityOutcome.Unavailable
+                    : IntegrityOutcome.InvalidImage;
             }
 
             _logger.Information(
@@ -304,7 +351,7 @@ public class XisoIntegrityService : IXisoIntegrityService
                 _logger.Information("  - {Issue:l}", issue);
             }
 
-            return false;
+            return IntegrityOutcome.InvalidImage;
         }
 
         if (!audit.IsOptimized)
@@ -315,8 +362,11 @@ public class XisoIntegrityService : IXisoIntegrityService
 
         _logger.Information("Structure is valid ({FilesChecked} files, {DirsChecked} directories checked).",
             audit.FilesChecked, audit.DirsChecked);
-        return true;
+        return IntegrityOutcome.Passed;
     }
+
+    private static bool IsCciUnavailable(CciError error) =>
+        error is CciError.NotFound or CciError.AccessDenied or CciError.Io or CciError.Cancelled;
 
     /// <summary>
     /// Validates a ZAR archive (ZArchive/zstd): opens the container (header, offset
@@ -329,7 +379,7 @@ public class XisoIntegrityService : IXisoIntegrityService
     /// <param name="progress">Receives progress updates during the test.</param>
     /// <param name="token">Token used to cancel the test.</param>
     /// <returns><c>true</c> when the archive passes the test; otherwise <c>false</c>.</returns>
-    private bool TestZarIntegrity(string zarPath, bool performDeepScan,
+    private IntegrityOutcome TestZarIntegrity(string zarPath, bool performDeepScan,
         IProgress<BatchOperationProgress> progress, CancellationToken token)
     {
         var fileName = Path.GetFileName(zarPath);
@@ -342,7 +392,10 @@ public class XisoIntegrityService : IXisoIntegrityService
         if (reader is null)
         {
             _logger.Information("ZAR archive could not be opened ({Failure}): {FileName}", failure, fileName);
-            return false;
+            return failure is ZArchiveOpenFailure.FileNotFound or ZArchiveOpenFailure.AccessDenied
+                or ZArchiveOpenFailure.ReadError
+                ? IntegrityOutcome.Unavailable
+                : IntegrityOutcome.InvalidImage;
         }
 
         var files = new List<ZarFileEntry>();
@@ -356,7 +409,7 @@ public class XisoIntegrityService : IXisoIntegrityService
 
         if (!performDeepScan)
         {
-            return true;
+            return IntegrityOutcome.Passed;
         }
 
         _logger.Information("Performing deep scan (decompressing all archive data)...");
@@ -386,7 +439,7 @@ public class XisoIntegrityService : IXisoIntegrityService
                         _logger.Information(
                             "Deep scan failed: {Path} is truncated or contains a corrupt block at offset {Offset}.",
                             file.Path, fileRead);
-                        return false;
+                        return IntegrityOutcome.InvalidImage;
                     }
 
                     fileRead += (ulong)read;
@@ -410,7 +463,7 @@ public class XisoIntegrityService : IXisoIntegrityService
         }
 
         _logger.Information("ZAR deep scan completed successfully.");
-        return true;
+        return IntegrityOutcome.Passed;
     }
 
     /// <summary>
@@ -425,7 +478,7 @@ public class XisoIntegrityService : IXisoIntegrityService
     /// <param name="progress">Receives progress updates during the deep verification.</param>
     /// <param name="token">Token used to cancel the test.</param>
     /// <returns><c>true</c> when the image passes the test; otherwise <c>false</c>.</returns>
-    private bool TestChdIntegrity(string chdPath, bool performDeepScan,
+    private IntegrityOutcome TestChdIntegrity(string chdPath, bool performDeepScan,
         IProgress<BatchOperationProgress> progress, CancellationToken token)
     {
         var fileName = Path.GetFileName(chdPath);
@@ -443,7 +496,9 @@ public class XisoIntegrityService : IXisoIntegrityService
                 : classification ?? "unknown media type";
             _logger.Information("CHD image is not a supported Xbox DVD image ({Reason}): {FileName}",
                 reason, fileName);
-            return false;
+            return classifyError != ChdError.Chderrnone && IsChdUnavailable(classifyError)
+                ? IntegrityOutcome.Unavailable
+                : IntegrityOutcome.InvalidImage;
         }
 
         // 1. Container verification: header-only by default, every hunk plus checksums for a deep scan.
@@ -456,7 +511,9 @@ public class XisoIntegrityService : IXisoIntegrityService
             {
                 _logger.Information("CHD verification failed for {FileName}: {Error}", fileName,
                     result.Error.GetMessage());
-                return false;
+                return IsChdUnavailable(result.Error)
+                    ? IntegrityOutcome.Unavailable
+                    : IntegrityOutcome.InvalidImage;
             }
 
             _logger.Information("CHD container is valid (V{Version}, SHA1: {Sha1}).", result.Version, result.Sha1Hex);
@@ -469,7 +526,9 @@ public class XisoIntegrityService : IXisoIntegrityService
         {
             _logger.Information("Could not open CHD image for filesystem validation: {Error}",
                 chdOpenError.GetMessage());
-            return false;
+            return IsChdUnavailable(chdOpenError)
+                ? IntegrityOutcome.Unavailable
+                : IntegrityOutcome.InvalidImage;
         }
 
         // The audit walks the image sequentially; the 32-hunk cache avoids re-decompression.
@@ -484,7 +543,9 @@ public class XisoIntegrityService : IXisoIntegrityService
             chd.Dispose();
             _logger.Information("Could not open CHD image for filesystem validation: {Error}",
                 openError.GetMessage());
-            return false;
+            return IsChdUnavailable(openError)
+                ? IntegrityOutcome.Unavailable
+                : IntegrityOutcome.InvalidImage;
         }
 
         using var device = new ChdBlockDevice(chdStream);
@@ -498,7 +559,7 @@ public class XisoIntegrityService : IXisoIntegrityService
                 _logger.Information("  - {Issue:l}", issue);
             }
 
-            return false;
+            return IntegrityOutcome.InvalidImage;
         }
 
         if (!audit.IsOptimized)
@@ -509,8 +570,11 @@ public class XisoIntegrityService : IXisoIntegrityService
 
         _logger.Information("Structure is valid ({FilesChecked} files, {DirsChecked} directories checked).",
             audit.FilesChecked, audit.DirsChecked);
-        return true;
+        return IntegrityOutcome.Passed;
     }
+
+    private static bool IsChdUnavailable(ChdError error) =>
+        error is ChdError.Chderrfilenotfound or ChdError.Chderrcannotopenfile or ChdError.Chderrreaderror;
 
     /// <summary>Reports CHD deep-verification progress at 5% steps.</summary>
     /// <param name="progress">Progress receiver that receives the throttled updates.</param>
@@ -720,8 +784,10 @@ public class XisoIntegrityService : IXisoIntegrityService
         }
         catch (Exception ex)
         {
+            // Open/read environment failures propagate to the outer classifier so they are
+            // logged at Information and not counted as invalid images.
             _logger.Information(ex, "Surface scan failed");
-            return false;
+            throw;
         }
 
         _logger.Information("Surface scan completed successfully.");

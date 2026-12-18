@@ -78,6 +78,37 @@ public sealed class XisoRecoveryServiceTests : IDisposable
         Assert.False(XisoReader.AuditXiso(isoPath).IsOptimized);
     }
 
+    private string CreateIsoWithUnpatchedMediaEnableXbe()
+    {
+        var sourceDirectory = Path.Combine(_tempRoot, "source-media");
+        Directory.CreateDirectory(sourceDirectory);
+        byte[] pattern = [0xE8, 0xCA, 0xFD, 0xFF, 0xFF, 0x85, 0xC0, 0x7D];
+        var xbe = new byte[8192];
+        "XBEH"u8.CopyTo(xbe);
+        pattern.CopyTo(xbe, 0x100);
+        File.WriteAllBytes(Path.Combine(sourceDirectory, "default.xbe"), xbe);
+
+        var isoPath = Path.Combine(_tempRoot, "media.iso");
+        using (XisoLibraryScope.Enter())
+        {
+            Assert.Equal(0, XisoWriter.PackFromDirectory(sourceDirectory, isoPath));
+        }
+
+        return isoPath;
+    }
+
+    [Fact]
+    public async Task SalvagePreservesXbeMediaEnableBytes()
+    {
+        var isoPath = CreateIsoWithUnpatchedMediaEnableXbe();
+        var outputPath = Path.Combine(_tempRoot, "media.salvaged.iso");
+        var result = await _service.SalvageAsync(isoPath, outputPath);
+
+        Assert.True(result.Success);
+        Assert.Equal(XisoChecksum.ComputeImageChecksumHex(isoPath),
+            XisoChecksum.ComputeImageChecksumHex(result.OutputPath));
+    }
+
     [Fact]
     public async Task SalvageOfAValidImagePreservesTheTree()
     {

@@ -614,4 +614,44 @@ public class PathHelperTests
             StringComparison.Ordinal);
         Assert.Contains("safety margin", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void IsNetworkErrorUnixNoSpaceLeftOnDeviceReturnsFalse()
+    {
+        Assert.False(PathHelper.IsNetworkError(new IOException("No space left on device")));
+    }
+
+    [Fact]
+    public void IsDiskSpaceErrorUnixNoSpaceLeftOnDeviceReturnsTrue()
+    {
+        Assert.True(PathHelper.IsDiskSpaceError(new IOException("No space left on device")));
+    }
+
+    [Fact]
+    public void IsDiskSpaceErrorChecksEntireInnerExceptionChain()
+    {
+        var ex = new InvalidOperationException("wrapper",
+            new ArgumentException("middle", new IOException("No space left on device")));
+
+        Assert.True(PathHelper.IsDiskSpaceError(ex));
+    }
+
+    [Fact]
+    public void IsTempDirectoryCreationErrorMatchesOnlyResolverWrapper()
+    {
+        Assert.True(PathHelper.IsTempDirectoryCreationError(
+            new IOException("Unable to create temporary files. None of the drives has enough free space.")));
+        Assert.False(PathHelper.IsTempDirectoryCreationError(new IOException("Access denied")));
+        Assert.False(PathHelper.IsTempDirectoryCreationError(null));
+    }
+
+    [Fact]
+    public async Task TryDeleteExistingFileWithRetryAsyncHonorsCanceledToken()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"PathHelperCanceled_{Guid.NewGuid():N}.tmp");
+        var logger = new TestLogger();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            PathHelper.TryDeleteExistingFileWithRetryAsync(path, logger.Logger, new CancellationToken(true)));
+    }
 }

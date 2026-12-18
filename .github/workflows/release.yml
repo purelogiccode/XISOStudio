@@ -49,11 +49,17 @@ jobs:
           fi
           VERSION="${TAG#release_}"
           mapfile -t versions < <(grep -oE '<(Version|AssemblyVersion|FileVersion)>[^<]+' XISOStudio/XISOStudio.csproj \
-            | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -u)
-          if [[ ${#versions[@]} -ne 1 || "${versions[0]}" != "$VERSION" ]]; then
-            echo "::error::Tag release_$VERSION does not match the project version (${versions[*]:-none}) in XISOStudio/XISOStudio.csproj. Update the csproj first, or fix the tag."
+            | sed -E 's:^<[^>]+>::' | tr -d '[:space:]')
+          if [[ ${#versions[@]} -ne 3 ]]; then
+            echo "::error::Expected exactly Version, AssemblyVersion and FileVersion in XISOStudio/XISOStudio.csproj (found ${#versions[@]})."
             exit 1
           fi
+          for value in "${versions[@]}"; do
+            if [[ "$value" != "$VERSION" ]]; then
+              echo "::error::Tag release_$VERSION does not match the project version (${versions[*]}) in XISOStudio/XISOStudio.csproj. Update the csproj first, or fix the tag."
+              exit 1
+            fi
+          done
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Tag version matches the project version: $VERSION"
 

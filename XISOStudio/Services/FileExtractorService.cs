@@ -208,20 +208,23 @@ public class FileExtractorService : IFileExtractor
     /// </summary>
     /// <param name="ex">Exception raised while accessing the file.</param>
     /// <returns><c>true</c> when the exception indicates a cloud file provider problem; otherwise <c>false</c>.</returns>
-    private static bool IsCloudFileProviderError(Exception ex)
+    internal static bool IsCloudFileProviderError(Exception? ex)
     {
-        if (ex is IOException ioEx)
+        for (Exception? current = ex; current is not null; current = current.InnerException)
         {
-            // Check for specific cloud file error codes and messages
-            if ((ioEx.HResult & 0xFFFF) == ErrorCloudFileProviderNotRunning)
+            if (current is IOException ioEx)
             {
-                return true;
-            }
+                // Check for specific cloud file error codes and messages
+                if ((ioEx.HResult & 0xFFFF) == ErrorCloudFileProviderNotRunning)
+                {
+                    return true;
+                }
 
-            if (ioEx.Message.Contains("cloud file provider", StringComparison.OrdinalIgnoreCase) ||
-                ioEx.Message.Contains("cloud file", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
+                if (ioEx.Message.Contains("cloud file provider", StringComparison.OrdinalIgnoreCase) ||
+                    ioEx.Message.Contains("cloud file", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
             }
         }
 
@@ -349,12 +352,14 @@ public class FileExtractorService : IFileExtractor
     }
 
     /// <summary>
-    /// Checks if there is enough disk space on the target drive for the extraction.
+    /// Checks if there is enough disk space on the target drive for the extraction and
+    /// refuses a FAT32 destination when an archive entry exceeds its 4 GB file-size limit.
     /// </summary>
     /// <param name="extractionPath">Destination folder whose drive is checked.</param>
     /// <param name="totalSize">Total uncompressed size of the extraction in bytes.</param>
+    /// <param name="maxEntrySize">Size of the largest archive entry in bytes.</param>
     /// <param name="archiveFileName">Archive name used in the error message.</param>
-    private void CheckDiskSpace(string extractionPath, long totalSize, string archiveFileName)
+    private void CheckDiskSpace(string extractionPath, long totalSize, long maxEntrySize, string archiveFileName)
     {
         try
         {
@@ -363,6 +368,18 @@ public class FileExtractorService : IFileExtractor
             if (string.IsNullOrEmpty(root)) return;
 
             var drive = new DriveInfo(root);
+            if (drive.IsReady &&
+                drive.DriveFormat.Equals("FAT32", StringComparison.OrdinalIgnoreCase) &&
+                maxEntrySize > (4L * 1024 * 1024 * 1024) - 1)
+            {
+                var message =
+                    $"Cannot extract {archiveFileName}: a file inside is {Formatter.FormatBytes(maxEntrySize)}; " +
+                    "its file size exceeds the limit of the FAT32 destination filesystem (4 GB). " +
+                    "Please choose a temporary/output folder on an NTFS or exFAT drive and try again.";
+                _logger.Information("{Message:l}", message);
+                throw new IOException(message);
+            }
+
             var availableBytes = drive.AvailableFreeSpace;
             var errorMessage = GetInsufficientSpaceMessage(availableBytes, totalSize, archiveFileName);
             if (errorMessage != null)
@@ -473,6 +490,12 @@ public class FileExtractorService : IFileExtractor
             _logger.Information(ex,
                 "Could not analyze archive {ArchivePath}; the file may be missing, incomplete, corrupt, or in an unsupported format",
                 archivePath);
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // Filesystem and permission failures are environmental conditions.
+            _logger.Information(ex, "Could not analyze archive {ArchivePath} due to an I/O condition", archivePath);
             throw;
         }
         catch (Exception ex)
@@ -729,13 +752,14 @@ public class FileExtractorService : IFileExtractor
                         var entries = archive.Entries.Where(static e => !e.IsDirectory).ToList();
                         var fileCount = entries.Count;
                         var totalSize = entries.Sum(static e => e.Size);
+                        var maxEntrySize = entries.Count == 0 ? 0 : entries.Max(static e => e.Size);
                         var archiveFormat = archive.Type;
 
                         _logger.Information(
                             "Archive format: {ArchiveFormat}, Files to extract: {FileCount}, Total size: {TotalSize}",
                             archiveFormat, fileCount, Formatter.FormatBytes(totalSize));
 
-                        CheckDiskSpace(extractionPath, totalSize, archiveFileName);
+                        CheckDiskSpace(extractionPath, totalSize, maxEntrySize, archiveFileName);
 
                         _logger.Information("Extracting files from {ArchiveFileName}...", archiveFileName);
 
@@ -884,6 +908,15 @@ public class FileExtractorService : IFileExtractor
                 "7-Zip CLI could not extract {ArchiveFileName} either. The archive is not extractable with the available tools; skipping it.",
                 archiveFileName);
             return ArchiveExtractionResult.Failed;
+        }
+        catch (Exception ex) when (PathHelper.IsFileTooLargeError(ex))
+        {
+            var userMessage =
+                $"Cannot extract {archiveFileName}: a file exceeds the 4 GB file-size limit of the " +
+                "destination filesystem (for example FAT32). Please choose a temporary/output folder on an " +
+                "NTFS or exFAT drive and try again.";
+            _logger.Information(ex, "{Message:l}", userMessage);
+            throw new IOException(userMessage, ex);
         }
         catch (Exception ex) when (ArchiveErrorClassifier.IsArchiveInputError(ex))
         {

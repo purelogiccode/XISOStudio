@@ -56,8 +56,10 @@ public sealed class ImageConversionService : IImageConversionService
             return FileProcessingStatus.Failed;
         }
 
-        // Plain images are already the target format.
-        if (SupportedFiles.IsIso(inputFile))
+        // Plain images are already the target format. Split ISO sets (.1.iso + .2.iso...)
+        // are logical images and must go through the copy path instead of being skipped.
+        if (SupportedFiles.IsIso(inputFile) &&
+            !inputFile.EndsWith(".1.iso", StringComparison.OrdinalIgnoreCase))
         {
             _logger.Information("'{FileName}' is already a plain ISO image; skipping decompression.", fileName);
             return FileProcessingStatus.Skipped;
@@ -187,6 +189,7 @@ public sealed class ImageConversionService : IImageConversionService
             else if (extension.Equals(".zar", StringComparison.OrdinalIgnoreCase))
             {
                 progress.Report(new BatchOperationProgress { StatusText = "Unpacking ZAR to ISO..." });
+                using var libraryScope = XisoLibraryScope.Enter();
                 var zarResult = XisoZarchive.ConvertZarToIso(inputFile, outputPath, overwrite: true,
                     CreateProgressAdapter(progress), token);
                 if (zarResult != 0)
@@ -334,6 +337,14 @@ public sealed class ImageConversionService : IImageConversionService
                                     "The output folder may be write-protected or require administrator rights.\n" +
                                     "Please choose a different output folder or run the application as administrator.",
                 fileName);
+            return FileProcessingStatus.Failed;
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+        {
+            DeletePartialOutput(outputPath);
+            _logger.Information(ex,
+                "A required image engine component could not be loaded while decompressing '{FileName}'. " +
+                "The application files may be incomplete or damaged; please reinstall XISO Studio.", fileName);
             return FileProcessingStatus.Failed;
         }
         catch (Exception ex) when (ImageErrorClassifier.IsInvalidImageError(ex))

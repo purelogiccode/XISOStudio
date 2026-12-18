@@ -322,6 +322,18 @@ public class OrchestratorService : IOrchestratorService
                                 checkIntegrity, outputFormat, context, tempFoldersToCleanUp, progress,
                                 onCloudRetryRequired, token);
                             break;
+
+                        default:
+                            // Extensionless XBLA/XBLIG STFS packages are convertible inputs too.
+                            if (SupportedFiles.IsConvertible(entryPath))
+                            {
+                                var packageStatus = await ConvertFileInternalAsync(entryPath, outputFolder,
+                                    deleteOriginals, context.GlobalFileIndex++, context, skipSystemUpdate,
+                                    checkIntegrity, outputFormat, null, progress, onCloudRetryRequired, token);
+                                ReportStatus(packageStatus, entryPath, progress);
+                            }
+
+                            break;
                     }
                 }
                 catch (OperationCanceledException)
@@ -375,8 +387,11 @@ public class OrchestratorService : IOrchestratorService
                     // Filter environmental errors (disconnected drives, network issues,
                     // permission problems, etc.) and damaged installations.
                     var isEnvironmentalError = isMissingComponent || IsFatalEnvironmentalError(ex) ||
-                                               PathHelper.IsNetworkError(ex) ||
-                                               ex is UnauthorizedAccessException;
+                                               PathHelper.IsNetworkError(ex) || PathHelper.IsDiskSpaceError(ex) ||
+                                               PathHelper.IsFileInUseError(ex) ||
+                                               PathHelper.IsTempDirectoryCreationError(ex) ||
+                                               FileExtractorService.IsCloudFileProviderError(ex) ||
+                                               ex is UnauthorizedAccessException or IOException or InvalidDataException;
 
                     // Filter common archive errors (corruption, incomplete downloads, etc.)
                     var isArchiveError = ex.Message.Contains("Data error", StringComparison.OrdinalIgnoreCase) ||
@@ -496,8 +511,7 @@ public class OrchestratorService : IOrchestratorService
             _logger.Debug("Archive processing canceled: {ArchivePath}", archivePath);
             throw;
         }
-        catch (IOException ex) when (ex.Message.Contains("not enough space", StringComparison.OrdinalIgnoreCase) ||
-                                     ex.Message.Contains("Not enough disk space", StringComparison.OrdinalIgnoreCase))
+        catch (Exception ex) when (PathHelper.IsDiskSpaceError(ex))
         {
             _logger.Information(ex, "Not enough disk space to extract archive: {ArchivePath}", archivePath);
             throw;
@@ -511,7 +525,8 @@ public class OrchestratorService : IOrchestratorService
                 { LogMessage = $"Could not analyze archive: {ex.Message}. Using default temp path." });
 
             if (IsFatalEnvironmentalError(ex) || PathHelper.IsNetworkError(ex) || PathHelper.IsDiskSpaceError(ex) ||
-                PathHelper.IsFileInUseError(ex) || ArchiveErrorClassifier.IsArchiveInputError(ex) ||
+                PathHelper.IsFileInUseError(ex) || PathHelper.IsTempDirectoryCreationError(ex) ||
+                FileExtractorService.IsCloudFileProviderError(ex) || ArchiveErrorClassifier.IsArchiveInputError(ex) ||
                 ex is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException)
             {
                 _logger.Information(ex,
@@ -808,9 +823,19 @@ public class OrchestratorService : IOrchestratorService
             {
                 _logger.Debug("File {FileName} is not directly readable; copying to a local temp file",
                     originalFileName);
+
+                // A split ISO set is opened through its first part and a GOD/SVOD container
+                // through its header, so every part must be copied with its name/layout preserved.
+                var extension = Path.GetExtension(inputFile);
+                var isGod = TryGetGodParts(inputFile, out var godParts);
+                var isSplitSet = !isGod && inputFile.EndsWith(".1.iso", StringComparison.OrdinalIgnoreCase);
+                var parts = isGod ? godParts.ToList()
+                    : isSplitSet ? EnumerateSplitParts(inputFile).ToList()
+                    : [inputFile];
+
                 try
                 {
-                    var fileSize = new FileInfo(inputFile).Length;
+                    var fileSize = parts.Sum(part => new FileInfo(part).Length);
                     localTempWorkingDir = ResolveTempDirectory(fileSize, "XISOStudio_Convert");
                 }
                 catch (IOException ex) when (PathHelper.IsDiskSpaceError(ex))
@@ -832,21 +857,35 @@ public class OrchestratorService : IOrchestratorService
                 }
                 catch (Exception ex)
                 {
+                    var isEnvironmental = PathHelper.IsTempDirectoryCreationError(ex) ||
+                                          PathHelper.IsDeviceNotReadyError(ex) ||
+                                          PathHelper.IsNetworkError(ex) ||
+                                          ex is UnauthorizedAccessException or NotSupportedException;
+                    if (isEnvironmental)
+                    {
+                        _logger.Information(ex,
+                            "Could not resolve temp directory for copying {FileName}; using default temp path",
+                            originalFileName);
+                    }
+                    else
+                    {
+                        _logger.Warning(ex,
+                            "Could not resolve temp directory for copying {FileName}; using default temp path",
+                            originalFileName);
+                    }
+
                     progress.Report(new BatchOperationProgress
                     {
                         LogMessage =
                             $"Could not resolve temp directory for copy: {ex.Message}. Falling back to default temp path."
                     });
-                    _logger.Warning(ex,
-                        "Could not resolve temp directory for copying {FileName}; using default temp path",
-                        originalFileName);
                     localTempWorkingDir = Path.Combine(Path.GetTempPath(), "XISOStudio_Convert",
                         Guid.NewGuid().ToString());
                 }
 
                 Directory.CreateDirectory(localTempWorkingDir);
                 var simpleFilename = GenerateFilename.GenerateSimpleFilename(fileIndex);
-                var localTempIsoPath = Path.Combine(localTempWorkingDir, simpleFilename);
+                var simpleStem = Path.GetFileNameWithoutExtension(simpleFilename);
 
                 progress.Report(new BatchOperationProgress
                 {
@@ -854,13 +893,36 @@ public class OrchestratorService : IOrchestratorService
                     CurrentDrive = PathHelper.GetDriveLetter(Path.GetTempPath())
                 });
 
-                if (!await CopyFileWithCloudRetryAsync(inputFile, localTempIsoPath, onCloudRetryRequired, progress,
-                        token))
+                string? firstPartPath = null;
+                var godSourceBase = isGod ? Path.GetDirectoryName(parts[0]) : null;
+                for (var partIndex = 0; partIndex < parts.Count; partIndex++)
                 {
-                    return FileProcessingStatus.Failed;
+                    string localTempPartPath;
+                    if (isGod)
+                    {
+                        var relative = Path.GetRelativePath(godSourceBase!, parts[partIndex]);
+                        localTempPartPath = Path.Combine(localTempWorkingDir, relative);
+                        var parent = Path.GetDirectoryName(localTempPartPath);
+                        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                    }
+                    else
+                    {
+                        var partName = isSplitSet
+                            ? $"{simpleStem}.{(partIndex + 1).ToString(CultureInfo.InvariantCulture)}{extension}"
+                            : simpleFilename;
+                        localTempPartPath = Path.Combine(localTempWorkingDir, partName);
+                    }
+
+                    if (!await CopyFileWithCloudRetryAsync(parts[partIndex], localTempPartPath, onCloudRetryRequired,
+                            progress, token))
+                    {
+                        return FileProcessingStatus.Failed;
+                    }
+
+                    firstPartPath ??= localTempPartPath;
                 }
 
-                sourcePath = localTempIsoPath;
+                sourcePath = firstPartPath!;
             }
 
             Directory.CreateDirectory(outputFolder);
@@ -880,8 +942,11 @@ public class OrchestratorService : IOrchestratorService
                 outputBaseName ?? Path.GetFileNameWithoutExtension(originalFileName), outputExtension);
             var outputFileName = Path.GetFileName(destinationPath);
 
-            // Never delete the source file: converting a file onto itself would destroy it
-            if (XisoPaths.AreSamePath(sourcePath, destinationPath))
+            // Never delete the source file: converting a file onto itself would destroy it.
+            // sourcePath may be a temporary working copy of an unreadable/cloud input, so
+            // check the user-visible original path as well.
+            if (XisoPaths.AreSamePath(sourcePath, destinationPath) ||
+                XisoPaths.AreSamePath(inputFile, destinationPath))
             {
                 progress.Report(new BatchOperationProgress
                 {
@@ -925,33 +990,11 @@ public class OrchestratorService : IOrchestratorService
 
             if (deleteOriginal)
             {
-                try
-                {
-                    // Even when the conversion ran from a temporary working copy (cloud files),
-                    // the user-visible original is the file that "Replace Originals" must remove.
-                    File.Delete(inputFile);
-                    progress.Report(new BatchOperationProgress
-                        { LogMessage = $"Deleted original: {originalFileName}" });
-                }
-                catch (Exception ex)
-                {
-                    progress.Report(new BatchOperationProgress
-                        { LogMessage = $"Warning: Could not delete original {originalFileName}: {ex.Message}" });
-
-                    // A source file held open by another process (emulator, antivirus, Explorer
-                    // preview), already removed, or living on a drive or folder that disappeared
-                    // mid-batch is environmental and must not generate an automatic bug report.
-                    if (PathHelper.IsFileInUseError(ex) || PathHelper.IsDeviceIoError(ex) ||
-                        PathHelper.IsDeviceNotReadyError(ex) || PathHelper.IsNetworkError(ex) ||
-                        ex is UnauthorizedAccessException or FileNotFoundException or DirectoryNotFoundException)
-                    {
-                        _logger.Information(ex, "Could not delete original file {FileName}", originalFileName);
-                    }
-                    else
-                    {
-                        _logger.Warning(ex, "Could not delete original file {FileName}", originalFileName);
-                    }
-                }
+                // Even when the conversion ran from a temporary working copy (cloud files),
+                // the user-visible original is the file that "Replace Originals" must remove.
+                // Split ISO sets and GOD/SVOD containers are deleted as a whole so no orphaned
+                // parts remain.
+                await DeleteSourceImageAsync(inputFile, progress);
             }
 
             return FileProcessingStatus.Converted;
@@ -1185,29 +1228,53 @@ public class OrchestratorService : IOrchestratorService
         catch (IOException)
         {
             _logger.Debug("File {FileName} is not directly readable; copying to a local temp file", inputFile);
+            return await CopyCloudSourceToTempAsync(inputFile, fileIndex, "XISOStudio_Decompress",
+                onCloudRetryRequired, progress, token);
+        }
+    }
 
-            // A split CISO/CCI/ISO set is opened through its first part, so every part must
-            // be copied and the names must keep their ".1.cso"/".2.cso" markers.
-            var extension = Path.GetExtension(inputFile);
-            var isSplitSet = inputFile.EndsWith(".1.cso", StringComparison.OrdinalIgnoreCase) ||
-                             inputFile.EndsWith(".1.cci", StringComparison.OrdinalIgnoreCase) ||
-                             inputFile.EndsWith(".1.iso", StringComparison.OrdinalIgnoreCase);
-            var parts = isSplitSet ? EnumerateSplitParts(inputFile).ToList() : [inputFile];
+    /// <summary>
+    /// Copies an unreadable/cloud source image to a temporary folder, preserving split-set
+    /// part names and GOD/SVOD header/data layout. The temporary folder is removed if the
+    /// copy fails or is canceled.
+    /// </summary>
+    /// <param name="inputFile">Path of the source image.</param>
+    /// <param name="fileIndex">One-based index used to name the temporary copy.</param>
+    /// <param name="tempSubfolder">Temp folder prefix under the selected temp root.</param>
+    /// <param name="onCloudRetryRequired">Callback invoked when a cloud file cannot be read.</param>
+    /// <param name="progress">Receives progress updates for the copy.</param>
+    /// <param name="token">Token used to cancel the copy.</param>
+    /// <returns>The readable path and the temporary folder to clean up, or a null path on failure.</returns>
+    private async Task<(string? Path, string? TempDir)> CopyCloudSourceToTempAsync(string inputFile, int fileIndex,
+        string tempSubfolder, Func<string, Task<CloudRetryResult>> onCloudRetryRequired,
+        IProgress<BatchOperationProgress> progress, CancellationToken token)
+    {
+        var extension = Path.GetExtension(inputFile);
+        var isSplitSet = inputFile.EndsWith(".1.cso", StringComparison.OrdinalIgnoreCase) ||
+                         inputFile.EndsWith(".1.cci", StringComparison.OrdinalIgnoreCase) ||
+                         inputFile.EndsWith(".1.iso", StringComparison.OrdinalIgnoreCase);
+        var isGod = TryGetGodParts(inputFile, out var godParts);
+        var parts = isGod ? godParts.ToList()
+            : isSplitSet ? EnumerateSplitParts(inputFile).ToList()
+            : [inputFile];
 
-            long estimatedSize = 0;
-            try
-            {
-                estimatedSize = parts.Sum(part => new FileInfo(part).Length);
-            }
-            catch (Exception ex)
-            {
-                // Fall back to the first part's size; the copy itself enforces the limit.
-                _logger.Debug(ex, "Could not determine the size of all parts of {ImagePath}", inputFile);
-            }
+        long estimatedSize = 0;
+        try
+        {
+            estimatedSize = parts.Sum(part => new FileInfo(part).Length);
+        }
+        catch (Exception ex)
+        {
+            // Fall back to the first part's size; the copy itself enforces the limit.
+            _logger.Debug(ex, "Could not determine the size of all parts of {ImagePath}", inputFile);
+        }
 
-            var tempDir = ResolveTempDirectory(estimatedSize, "XISOStudio_Decompress");
+        var tempDir = ResolveTempDirectory(estimatedSize, tempSubfolder);
+        try
+        {
             Directory.CreateDirectory(tempDir);
             var simpleStem = Path.GetFileNameWithoutExtension(GenerateFilename.GenerateSimpleFilename(fileIndex));
+            var sourceBase = isGod ? Path.GetDirectoryName(parts[0]) : null;
 
             progress.Report(new BatchOperationProgress
             {
@@ -1218,15 +1285,28 @@ public class OrchestratorService : IOrchestratorService
             string? firstPartPath = null;
             for (var partIndex = 0; partIndex < parts.Count; partIndex++)
             {
-                var partName = isSplitSet
-                    ? $"{simpleStem}.{(partIndex + 1).ToString(CultureInfo.InvariantCulture)}{extension}"
-                    : simpleStem + extension;
-                var tempPartPath = Path.Combine(tempDir, partName);
+                string tempPartPath;
+                if (isGod)
+                {
+                    var relative = Path.GetRelativePath(sourceBase!, parts[partIndex]);
+                    tempPartPath = Path.Combine(tempDir, relative);
+                    var parent = Path.GetDirectoryName(tempPartPath);
+                    if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                }
+                else
+                {
+                    var partName = isSplitSet
+                        ? $"{simpleStem}.{(partIndex + 1).ToString(CultureInfo.InvariantCulture)}{extension}"
+                        : simpleStem + extension;
+                    tempPartPath = Path.Combine(tempDir, partName);
+                }
 
                 if (!await CopyFileWithCloudRetryAsync(parts[partIndex], tempPartPath, onCloudRetryRequired,
                         progress, token))
                 {
-                    return (null, tempDir);
+                    await TempFolderCleanupHelper.TryDeleteDirectoryWithRetryAsync(tempDir, 5, 1000, _logger,
+                        CancellationToken.None);
+                    return (null, null);
                 }
 
                 firstPartPath ??= tempPartPath;
@@ -1234,6 +1314,38 @@ public class OrchestratorService : IOrchestratorService
 
             return (firstPartPath, tempDir);
         }
+        catch
+        {
+            await TempFolderCleanupHelper.TryDeleteDirectoryWithRetryAsync(tempDir, 5, 1000, _logger,
+                CancellationToken.None);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Detects a GOD/SVOD container and returns the header followed by its data fragments.
+    /// </summary>
+    /// <param name="inputFile">Path of the candidate image.</param>
+    /// <param name="parts">Receives the GOD parts when the path is a GOD container.</param>
+    /// <returns><c>true</c> when the path is a GOD/SVOD container; otherwise <c>false</c>.</returns>
+    private static bool TryGetGodParts(string inputFile, out IReadOnlyList<string> parts)
+    {
+        parts = [];
+        try
+        {
+            if (XisoImageSource.TryDetect(inputFile, FileShare.ReadWrite, out var sourceInfo) &&
+                sourceInfo is { Format: XisoImageFormat.God, Parts.Count: > 0 })
+            {
+                parts = sourceInfo.Parts;
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return false;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -1281,7 +1393,9 @@ public class OrchestratorService : IOrchestratorService
                 });
 
                 if (PathHelper.IsFileInUseError(ex) || PathHelper.IsDeviceIoError(ex) ||
-                    PathHelper.IsNetworkError(ex) || ex is UnauthorizedAccessException)
+                    PathHelper.IsDeviceNotReadyError(ex) || PathHelper.IsDiskSpaceError(ex) ||
+                    PathHelper.IsNetworkError(ex) ||
+                    ex is UnauthorizedAccessException or FileNotFoundException or DirectoryNotFoundException)
                 {
                     _logger.Information(ex, "Could not delete original file {FileName}", fileToDelete);
                 }
@@ -1520,25 +1634,93 @@ public class OrchestratorService : IOrchestratorService
     private async Task MoveTestedImageAsync(string imagePath, string destinationFolder, string moveReason,
         CancellationToken token)
     {
-        await _fileMover.MoveTestedFileAsync(imagePath, destinationFolder, moveReason, token);
+        if (TryGetGodParts(imagePath, out var godParts))
+        {
+            await MoveImagePartsAsync(godParts, destinationFolder, moveReason, token);
+            if (godParts.Count > 1)
+            {
+                var dataDirectory = Path.GetDirectoryName(godParts[1]);
+                if (!string.IsNullOrEmpty(dataDirectory)) TryDeleteEmptyDirectory(dataDirectory);
+            }
+
+            return;
+        }
 
         var extension = Path.GetExtension(imagePath);
         var firstPartSuffix = ".1" + extension;
-        if (!imagePath.EndsWith(firstPartSuffix, StringComparison.OrdinalIgnoreCase)) return;
+        var parts = extension.Length > 0 &&
+                    imagePath.EndsWith(firstPartSuffix, StringComparison.OrdinalIgnoreCase)
+            ? EnumerateSplitParts(imagePath).ToList()
+            : [imagePath];
 
-        // Part 1 was not moved (destination already exists or the move failed): leave the
-        // set together instead of stranding the continuation parts.
-        if (File.Exists(imagePath)) return;
+        await MoveImagePartsAsync(parts, destinationFolder, moveReason, token);
+    }
 
-        // Preserve the original extension casing: on case-sensitive file systems a
-        // hard-coded ".cso" would never find parts named "game.2.CSO".
-        var basePath = imagePath[..^firstPartSuffix.Length];
-        for (var part = 2;; part++)
+    /// <summary>
+    /// Moves every file of an image (a single file, a split set, or a GOD/SVOD header and its
+    /// data fragments) into <paramref name="destinationFolder"/>, preserving relative layout
+    /// for GOD data folders. Destination collisions are rejected before any file is moved,
+    /// and a mid-set failure rolls back files that were already moved.
+    /// </summary>
+    /// <param name="parts">Files that make up the image, with the main file first.</param>
+    /// <param name="destinationFolder">Folder that receives the image files.</param>
+    /// <param name="moveReason">Reason logged by the file mover.</param>
+    /// <param name="token">Token used to cancel the move.</param>
+    private async Task MoveImagePartsAsync(IReadOnlyList<string> parts, string destinationFolder, string moveReason,
+        CancellationToken token)
+    {
+        var sourceBase = Path.GetDirectoryName(parts[0]) ?? string.Empty;
+        var destinations = new List<(string Source, string Destination, string DestinationFolder, string SourceFolder)>();
+        foreach (var part in parts)
         {
-            var partPath = $"{basePath}.{part.ToString(CultureInfo.InvariantCulture)}{extension}";
-            if (!File.Exists(partPath)) break;
+            var relative = Path.GetRelativePath(sourceBase, part);
+            var destination = Path.Combine(destinationFolder, relative);
+            var destinationPartFolder = Path.GetDirectoryName(destination) ?? destinationFolder;
+            var sourcePartFolder = Path.GetDirectoryName(part) ?? sourceBase;
+            if (File.Exists(destination))
+            {
+                throw new IOException(
+                    $"Cannot move '{Path.GetFileName(part)}': destination file already exists at {destination}.");
+            }
 
-            await _fileMover.MoveTestedFileAsync(partPath, destinationFolder, moveReason, token);
+            destinations.Add((part, destination, destinationPartFolder, sourcePartFolder));
+        }
+
+        var moved = new List<(string Destination, string SourceFolder)>();
+        try
+        {
+            foreach (var item in destinations)
+            {
+                token.ThrowIfCancellationRequested();
+                await _fileMover.MoveTestedFileAsync(item.Source, item.DestinationFolder, moveReason, token);
+                if (File.Exists(item.Source))
+                {
+                    throw new IOException(
+                        $"Could not move '{Path.GetFileName(item.Source)}' to '{item.DestinationFolder}'.");
+                }
+
+                moved.Add((item.Destination, item.SourceFolder));
+            }
+        }
+        catch
+        {
+            foreach (var item in moved.AsEnumerable().Reverse())
+            {
+                try
+                {
+                    if (File.Exists(item.Destination))
+                    {
+                        await _fileMover.MoveTestedFileAsync(item.Destination, item.SourceFolder,
+                            "rollback after failed set move", CancellationToken.None);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.Debug(ex, "Could not roll back moved file {File}", item.Destination);
+                }
+            }
+
+            throw;
         }
     }
 
@@ -1608,48 +1790,18 @@ public class OrchestratorService : IOrchestratorService
             }
             catch (IOException)
             {
-                // Likely cloud file issue, use existing copy logic
+                // Likely cloud file issue, copy every part (split set or GOD container) to
+                // a temporary folder, preserving names/layout so the library can open it.
                 _logger.Debug("Image {ImagePath} is not directly readable; copying to local temp", isoPath);
-
-                // A split ISO/CISO/CCI set is opened through its first part, so every part must
-                // be copied and the names must keep the ".1.cso"/".2.cso" markers XISOSharp
-                // uses to recognize the set.
-                var extension = Path.GetExtension(isoPath);
-                var simpleStem = Path.GetFileNameWithoutExtension(GenerateFilename.GenerateSimpleFilename(index));
-                var isSplitSet = isoPath.EndsWith(".1.cso", StringComparison.OrdinalIgnoreCase) ||
-                                 isoPath.EndsWith(".1.cci", StringComparison.OrdinalIgnoreCase) ||
-                                 isoPath.EndsWith(".1.iso", StringComparison.OrdinalIgnoreCase);
-                var parts = isSplitSet ? EnumerateSplitParts(isoPath).ToList() : [isoPath];
-
-                long estimatedSize = 0;
-                try
+                var (tempPath, tempDir) = await CopyCloudSourceToTempAsync(isoPath, index, "XISOStudio_Test",
+                    cloudRetry, progress, token);
+                if (tempPath is null)
                 {
-                    estimatedSize = parts.Sum(part => new FileInfo(part).Length);
-                }
-                catch (Exception ex)
-                {
-                    // ignored
-                    _logger.Debug(ex, "Could not determine size of image {ImagePath}", isoPath);
+                    return IsoTestResultStatus.Failed;
                 }
 
-                var tempDir = ResolveTempDirectory(estimatedSize, "XISOStudio_Test");
-                Directory.CreateDirectory(tempDir);
+                pathToCheck = tempPath;
                 tempCloudDir = tempDir;
-
-                for (var partIndex = 0; partIndex < parts.Count; partIndex++)
-                {
-                    var partName = isSplitSet
-                        ? $"{simpleStem}.{(partIndex + 1).ToString(CultureInfo.InvariantCulture)}{extension}"
-                        : simpleStem + extension;
-                    var tempPartPath = Path.Combine(tempDir, partName);
-
-                    if (!await CopyFileWithCloudRetryAsync(parts[partIndex], tempPartPath, cloudRetry, progress, token))
-                    {
-                        return IsoTestResultStatus.Failed;
-                    }
-
-                    if (partIndex == 0) pathToCheck = tempPartPath;
-                }
             }
 
             try
@@ -1705,6 +1857,10 @@ public class OrchestratorService : IOrchestratorService
     /// <returns><c>true</c> when the error is fatal for the batch; otherwise <c>false</c>.</returns>
     internal static bool IsFatalEnvironmentalError(Exception ex)
     {
+        // A full disk is handled as its own actionable condition, not as an unavailable device
+        // (Unix ENOSPC says "No space left on device").
+        if (PathHelper.IsDiskSpaceError(ex)) return false;
+
         // A drive or device that is not ready (removable media missing, USB drive
         // disconnected) is environmental even when the message is localized.
         if (PathHelper.IsDeviceNotReadyError(ex)) return true;
@@ -1790,7 +1946,7 @@ public class OrchestratorService : IOrchestratorService
                     delayMs, networkRetryCount, maxNetworkRetries);
                 await Task.Delay(delayMs, token);
             }
-            catch (IOException ex) when (ex.Message.Contains("cloud operation", StringComparison.OrdinalIgnoreCase))
+            catch (IOException ex) when (IsCloudFileCopyError(ex))
             {
                 _logger.Debug(ex, "Cloud operation required while copying {Source}", source);
                 var result = await cloudRetry(Path.GetFileName(source));
@@ -1832,7 +1988,8 @@ public class OrchestratorService : IOrchestratorService
                 // auto-uploaded as bug reports, so those must stay at Information.
                 var isEnvironmentalError =
                     PathHelper.IsDiskSpaceError(ex) || PathHelper.IsNetworkError(ex) ||
-                    IsFatalEnvironmentalError(ex) || ex is UnauthorizedAccessException ||
+                    IsFatalEnvironmentalError(ex) || FileExtractorService.IsCloudFileProviderError(ex) ||
+                    ex is UnauthorizedAccessException ||
                     (ex is IOException ioEx && FileExtractorService.IsTransientIoError(ioEx));
                 if (isEnvironmentalError)
                 {
@@ -1847,6 +2004,16 @@ public class OrchestratorService : IOrchestratorService
             }
         }
     }
+
+    /// <summary>
+    /// Returns true when an IO failure while copying a file indicates a cloud placeholder that
+    /// needs the user's hydration retry choice (including a stopped cloud provider).
+    /// </summary>
+    /// <param name="exception">IO exception to classify.</param>
+    /// <returns><c>true</c> for a cloud-file error; otherwise <c>false</c>.</returns>
+    private static bool IsCloudFileCopyError(IOException exception) =>
+        exception.Message.Contains("cloud operation", StringComparison.OrdinalIgnoreCase) ||
+        FileExtractorService.IsCloudFileProviderError(exception);
 
     /// <summary>
     /// Deletes the temporary folders registered during the batch, retrying failures.

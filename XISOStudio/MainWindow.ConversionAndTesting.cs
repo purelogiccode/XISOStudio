@@ -1,6 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
 using Avalonia.Interactivity;
-using Serilog;
 using XISOSharp;
 using XISOStudio.Models;
 using XISOStudio.Services;
@@ -39,7 +38,8 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "Error in method BrowseConversionInputButton_ClickAsync");
+            // A picker or dialog failure is environmental, not an application defect.
+            _logger.Information(ex, "Conversion input folder picker failed");
         }
     }
 
@@ -64,7 +64,8 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "Error in method BrowseConversionOutputButton_ClickAsync");
+            // A picker or dialog failure is environmental, not an application defect.
+            _logger.Information(ex, "Conversion output folder picker failed");
         }
     }
 
@@ -91,7 +92,8 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "Error in method BrowseTestInputButton_ClickAsync");
+            // A picker or dialog failure is environmental, not an application defect.
+            _logger.Information(ex, "Test input folder picker failed");
         }
     }
 
@@ -551,6 +553,12 @@ public partial class MainWindow
     /// <param name="e">The event data.</param>
     private async void RepairSelectedButton_ClickAsync(object? sender, RoutedEventArgs e)
     {
+        await RunUiActionAsync(RepairSelectedImagesAsync, "repairing the selected images");
+    }
+
+    /// <summary>Repairs the selected images with the confirmation and progress flow.</summary>
+    private async Task RepairSelectedImagesAsync()
+    {
         if (_isOperationRunning) return;
 
         var selected = GetSelectedTestFiles().Where(SupportedFiles.IsIso).ToList();
@@ -570,6 +578,7 @@ public partial class MainWindow
             "Repair images", UiMessageBoxButton.YesNo, UiMessageBoxImage.Warning);
         if (confirmation != UiMessageBoxResult.Yes) return;
 
+        var (operationCompletedTcs, operationToken) = BeginExclusiveOperation();
         RepairSelectedButton.IsEnabled = false;
         var repaired = 0;
         try
@@ -578,15 +587,15 @@ public partial class MainWindow
             {
                 try
                 {
-                    var result = await _xisoRecoveryService.RepairAsync(imagePath, dryRun: false,
-                        CancellationToken.None);
+                    var result = await _xisoRecoveryService.RepairAsync(imagePath, dryRun: false, operationToken);
                     _logger.Information("Repair of '{FileName}' {Outcome}.", Path.GetFileName(imagePath),
                         result.Success ? "now passes the audit" : "still reports issues");
-                    repaired++;
+                    if (result.Success) repaired++;
                 }
                 catch (OperationCanceledException)
                 {
-                    throw;
+                    _logger.Information("Repair canceled.");
+                    break;
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
                 {
@@ -602,6 +611,7 @@ public partial class MainWindow
         finally
         {
             RepairSelectedButton.IsEnabled = true;
+            EndExclusiveOperation(operationCompletedTcs);
         }
 
         UpdateStatus($"Repair finished for {repaired} image(s).");
@@ -615,6 +625,12 @@ public partial class MainWindow
     /// <param name="sender">The button that raised the event.</param>
     /// <param name="e">The event data.</param>
     private async void SalvageSelectedButton_ClickAsync(object? sender, RoutedEventArgs e)
+    {
+        await RunUiActionAsync(SalvageSelectedImagesAsync, "salvaging the selected images");
+    }
+
+    /// <summary>Salvages the selected images into a chosen output folder.</summary>
+    private async Task SalvageSelectedImagesAsync()
     {
         if (_isOperationRunning) return;
 
@@ -633,6 +649,7 @@ public partial class MainWindow
         var outputFolder = await SelectFolderAsync("Select the folder that receives the salvaged ISO files");
         if (string.IsNullOrEmpty(outputFolder)) return;
 
+        var (salvageCompletedTcs, salvageToken) = BeginExclusiveOperation();
         SalvageSelectedButton.IsEnabled = false;
         var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var salvaged = 0;
@@ -652,8 +669,7 @@ public partial class MainWindow
                         outputPath = Path.Combine(outputFolder, $"{stem} ({counter}).salvaged.iso");
                     }
 
-                    var result = await _xisoRecoveryService.SalvageAsync(imagePath, outputPath,
-                        CancellationToken.None);
+                    var result = await _xisoRecoveryService.SalvageAsync(imagePath, outputPath, salvageToken);
                     _logger.Information(
                         "Salvage of '{FileName}': {CopiedCount} entries carried, {SkippedCount} skipped, output '{OutputPath}'.",
                         Path.GetFileName(imagePath), result.Copied.Count, result.Skipped.Count, result.OutputPath);
@@ -661,7 +677,8 @@ public partial class MainWindow
                 }
                 catch (OperationCanceledException)
                 {
-                    throw;
+                    _logger.Information("Salvage canceled.");
+                    break;
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
                 {
@@ -677,6 +694,7 @@ public partial class MainWindow
         finally
         {
             SalvageSelectedButton.IsEnabled = true;
+            EndExclusiveOperation(salvageCompletedTcs);
         }
 
         UpdateStatus($"Salvage finished for {salvaged} image(s).");

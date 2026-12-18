@@ -41,6 +41,13 @@ public class UrlOpenerService : IUrlOpener
     {
         try
         {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+                (!uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+                 !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new ArgumentException("Only HTTP and HTTPS URLs can be opened.", nameof(url));
+            }
+
             var process = _startProcess(new ProcessStartInfo
             {
                 FileName = url,

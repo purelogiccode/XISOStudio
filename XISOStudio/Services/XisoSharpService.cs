@@ -36,34 +36,6 @@ public class XisoSharpService : IXisoSharpService
     private readonly IConversionValidationService _conversionValidationService;
 
     /// <summary>
-    /// Serializes conversions because XISOSharp exposes its system-update filter and
-    /// diagnostics callbacks as process-wide static state; two conversions must not overlap.
-    /// The gate is reentrant on the same thread (the CSO path nests the filter repack).
-    /// </summary>
-    private static readonly SemaphoreSlim LoggerHookGate = new(1, 1);
-
-    /// <summary>Per-thread nesting depth of holders of <see cref="LoggerHookGate"/>.</summary>
-    [ThreadStatic] private static int _loggerHookDepth;
-
-    /// <summary>Enters the process-wide logger-hook scope, waiting for any other conversion.</summary>
-    private static void EnterLoggerHookScope()
-    {
-        if (_loggerHookDepth++ == 0)
-        {
-            LoggerHookGate.Wait();
-        }
-    }
-
-    /// <summary>Leaves the process-wide logger-hook scope, releasing it for other conversions.</summary>
-    private static void ExitLoggerHookScope()
-    {
-        if (--_loggerHookDepth == 0)
-        {
-            LoggerHookGate.Release();
-        }
-    }
-
-    /// <summary>
     /// Initializes a new instance of the <see cref="XisoSharpService"/> class.
     /// </summary>
     /// <param name="logger">Logger used for diagnostics.</param>
@@ -215,23 +187,9 @@ public class XisoSharpService : IXisoSharpService
         bool isStfsPackage = StfsSharp.StfsPackage.IsStfsPackage(inputFile);
         string? outIsoPath = null;
 
-        var previousRemoveSystemUpdate = Logger.RemoveSystemUpdate;
-        var previousForwardInfo = Logger.ForwardInfo;
-        var previousForwardError = Logger.ForwardError;
-
-        EnterLoggerHookScope();
+        using var libraryScope = XisoLibraryScope.Enter(_logger, skipSystemUpdate);
         try
         {
-            // The library exposes the $SystemUpdate filter and diagnostics as process-wide
-            // static state. Conversions are serialized by the orchestrator, so save and
-            // restore the previous values around this conversion.
-            Logger.RemoveSystemUpdate = skipSystemUpdate;
-            // Reassemble the library's chunked console output into complete, sanitized lines:
-            // its per-character backspace/space progress animation would otherwise flood the
-            // log viewer with thousands of "[xiso] ?" entries.
-            Logger.ForwardInfo = new LibraryOutputLineBuffer(_logger, "  [xiso] ").Append;
-            Logger.ForwardError = new LibraryOutputLineBuffer(_logger, "  [xiso] ERROR: ").Append;
-
             var progressAdapter = CreateRewriteProgressAdapter(progress);
 
             if (skipSystemUpdate && !isStfsPackage)
@@ -378,13 +336,6 @@ public class XisoSharpService : IXisoSharpService
             _logger.Error(ex, "Failed to convert '{FileName}'", fileName);
             return FileProcessingStatus.Failed;
         }
-        finally
-        {
-            Logger.RemoveSystemUpdate = previousRemoveSystemUpdate;
-            Logger.ForwardInfo = previousForwardInfo;
-            Logger.ForwardError = previousForwardError;
-            ExitLoggerHookScope();
-        }
     }
 
     /// <summary>
@@ -405,9 +356,7 @@ public class XisoSharpService : IXisoSharpService
         var fileName = Path.GetFileName(inputFile);
         string? tempDir = null;
 
-        var previousRemoveSystemUpdate = Logger.RemoveSystemUpdate;
-
-        EnterLoggerHookScope();
+        using var libraryScope = XisoLibraryScope.Enter(removeSystemUpdate: true);
         try
         {
             // No fallback to the default temp path: ResolveTempDirectory only throws when no
@@ -418,8 +367,6 @@ public class XisoSharpService : IXisoSharpService
             Directory.CreateDirectory(tempDir);
 
             progress.Report(new BatchOperationProgress { StatusText = "Removing $SystemUpdate folder..." });
-
-            Logger.RemoveSystemUpdate = true;
 
             var extractResult = XisoReader.UnpackImage(inputFile, tempDir, token,
                 progress: CreateRewriteProgressAdapter(progress));
@@ -444,8 +391,6 @@ public class XisoSharpService : IXisoSharpService
         }
         finally
         {
-            Logger.RemoveSystemUpdate = previousRemoveSystemUpdate;
-
             if (tempDir != null)
             {
                 try
@@ -457,8 +402,6 @@ public class XisoSharpService : IXisoSharpService
                     _logger.Debug(ex, "Could not delete temporary filter folder '{TempDir}'", tempDir);
                 }
             }
-
-            ExitLoggerHookScope();
         }
 
         if (checkIntegrity)
@@ -515,20 +458,9 @@ public class XisoSharpService : IXisoSharpService
         };
         string? tempDir = null;
 
-        var previousRemoveSystemUpdate = Logger.RemoveSystemUpdate;
-        var previousForwardInfo = Logger.ForwardInfo;
-        var previousForwardError = Logger.ForwardError;
-
-        EnterLoggerHookScope();
+        using var libraryScope = XisoLibraryScope.Enter(_logger, skipSystemUpdate);
         try
         {
-            Logger.RemoveSystemUpdate = skipSystemUpdate;
-            // Reassemble the library's chunked console output into complete, sanitized lines:
-            // its per-character backspace/space progress animation would otherwise flood the
-            // log viewer with thousands of "[xiso] ?" entries.
-            Logger.ForwardInfo = new LibraryOutputLineBuffer(_logger, "  [xiso] ").Append;
-            Logger.ForwardError = new LibraryOutputLineBuffer(_logger, "  [xiso] ERROR: ").Append;
-
             if (isStfsPackage)
             {
                 // STFS is a file table, not a sector image. Convert it to a temporary
@@ -692,6 +624,24 @@ public class XisoSharpService : IXisoSharpService
             _logger.Information(ex, "Not enough disk space to convert '{FileName}' to {Format}", fileName, formatName);
             throw;
         }
+        catch (Exception ex) when (PathHelper.IsFileTooLargeError(ex))
+        {
+            DeletePartialOutput(outputPath);
+            _logger.Information(ex,
+                "The output {Format} is too large for the destination filesystem while converting '{FileName}'.\n\n" +
+                "The destination cannot store a single file of this size (FAT32, for example, is limited to 4 GB). " +
+                "Please choose an output folder on a filesystem that supports large files, then try again.",
+                formatName, fileName);
+            return FileProcessingStatus.Failed;
+        }
+        catch (Exception ex) when (PathHelper.IsDeviceNotReadyError(ex))
+        {
+            DeletePartialOutput(outputPath);
+            _logger.Information(ex,
+                "The drive or device is not ready while converting '{FileName}' to {Format}.\n\n" +
+                "Reconnect the drive or insert the media, then try again.", fileName, formatName);
+            throw;
+        }
         catch (Exception ex) when (PathHelper.IsDeviceIoError(ex))
         {
             DeletePartialOutput(outputPath);
@@ -730,6 +680,14 @@ public class XisoSharpService : IXisoSharpService
                 fileName, formatName);
             return FileProcessingStatus.Failed;
         }
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
+        {
+            DeletePartialOutput(outputPath);
+            _logger.Information(ex,
+                "A required image engine component could not be loaded while converting '{FileName}' to {Format}. " +
+                "The application files may be incomplete or damaged; please reinstall XISO Studio.", fileName, formatName);
+            return FileProcessingStatus.Failed;
+        }
         catch (Exception ex) when (ImageErrorClassifier.IsInvalidImageError(ex))
         {
             DeletePartialOutput(outputPath);
@@ -757,10 +715,6 @@ public class XisoSharpService : IXisoSharpService
         }
         finally
         {
-            Logger.RemoveSystemUpdate = previousRemoveSystemUpdate;
-            Logger.ForwardInfo = previousForwardInfo;
-            Logger.ForwardError = previousForwardError;
-
             if (tempDir != null)
             {
                 try
@@ -772,8 +726,6 @@ public class XisoSharpService : IXisoSharpService
                     _logger.Debug(ex, "Could not delete temporary CSO working folder '{TempDir}'", tempDir);
                 }
             }
-
-            ExitLoggerHookScope();
         }
     }
 

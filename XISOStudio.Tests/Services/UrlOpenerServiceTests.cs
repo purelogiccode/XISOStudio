@@ -88,7 +88,7 @@ public class UrlOpenerServiceTests
         var failure = new Win32Exception("The system cannot find the file specified.");
         var service = CreateService(_ => throw failure);
 
-        var ex = Record.Exception(() => service.OpenUrl("not_a_valid_url"));
+        var ex = Record.Exception(() => service.OpenUrl("https://example.com"));
 
         Assert.Same(failure, ex);
         Assert.True(_logger.HasMessage(LogEventLevel.Information, "Error opening URL"));
@@ -98,7 +98,7 @@ public class UrlOpenerServiceTests
     [Fact]
     public void OpenUrlFailureLogsTheRequestedUrl()
     {
-        const string url = "not_a_valid_url_for-logging";
+        const string url = "https://example.com/not-a-registered-handler";
         var service = CreateService(static _ => throw new Win32Exception("No application is associated"));
 
         _ = Record.Exception(() => service.OpenUrl(url));
@@ -111,8 +111,8 @@ public class UrlOpenerServiceTests
     {
         var service = CreateService(static _ => throw new Win32Exception("No application is associated"));
 
-        var first = Record.Exception(() => service.OpenUrl("not_a_valid_url"));
-        var second = Record.Exception(() => service.OpenUrl("not_a_valid_url"));
+        var first = Record.Exception(() => service.OpenUrl("https://example.com/fail"));
+        var second = Record.Exception(() => service.OpenUrl("https://example.com/fail"));
 
         Assert.IsType<Win32Exception>(first);
         Assert.IsType<Win32Exception>(second);
@@ -148,15 +148,23 @@ public class UrlOpenerServiceTests
         Assert.True(_logger.HasMessage(LogEventLevel.Information, "Error opening URL"));
     }
 
-    [Fact]
-    public void OpenUrlWithUnsupportedSchemeLogsInformationAndRethrows()
+    [Theory]
+    [InlineData("xisostudio-no-handler-7f3a://open")]
+    [InlineData("file:///C:/Windows/System32/cmd.exe")]
+    [InlineData("javascript:alert(1)")]
+    public void OpenUrlWithUnsupportedSchemeRejectsWithoutStartingProcess(string url)
     {
-        var failure = new Win32Exception("No application is associated with the specified file for this operation.");
-        var service = CreateService(_ => throw failure);
+        var started = false;
+        var service = CreateService(_ =>
+        {
+            started = true;
+            return null;
+        });
 
-        var ex = Record.Exception(() => service.OpenUrl("xisostudio-no-handler-7f3a://open"));
+        var ex = Record.Exception(() => service.OpenUrl(url));
 
-        Assert.Same(failure, ex);
+        Assert.IsType<ArgumentException>(ex);
+        Assert.False(started);
         Assert.True(_logger.HasMessage(LogEventLevel.Information, "Error opening URL"));
         Assert.DoesNotContain(_logger.Events, e => e.Level >= LogEventLevel.Warning);
     }
@@ -166,7 +174,7 @@ public class UrlOpenerServiceTests
     {
         var service = CreateService(static _ => throw new PathTooLongException("too long"));
 
-        var ex = Record.Exception(() => service.OpenUrl(new string('x', 5000)));
+        var ex = Record.Exception(() => service.OpenUrl("https://example.com/" + new string('x', 5000)));
 
         Assert.IsType<PathTooLongException>(ex);
         Assert.True(_logger.HasMessage(LogEventLevel.Information, "Error opening URL"));

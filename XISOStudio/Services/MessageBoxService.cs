@@ -48,7 +48,8 @@ public class MessageBoxService : IMessageBoxService
 
                 if (owner is { IsVisible: true })
                 {
-                    return await dialog.ShowDialog<UiMessageBoxResult>(owner);
+                    await dialog.ShowDialog(owner);
+                    return await dialog.Result;
                 }
 
                 dialog.Show();

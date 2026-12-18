@@ -175,11 +175,17 @@ public partial class MainWindow
             _fileListRefreshGeneration[target] = generation;
         }
 
+        // Clear immediately on the UI thread so a Start click during a rescan cannot use
+        // the previous folder's entries while the new scan is still running.
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (IsFileListRefreshCurrent(target, generation)) target.Clear();
+        });
+
         try
         {
             if (string.IsNullOrEmpty(inputFolder) || !Directory.Exists(inputFolder))
             {
-                if (IsFileListRefreshCurrent(target, generation)) target.Clear();
                 return;
             }
 
@@ -207,11 +213,6 @@ public partial class MainWindow
 
             if (!IsFileListRefreshCurrent(target, generation)) return;
 
-            await Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                if (IsFileListRefreshCurrent(target, generation)) target.Clear();
-            });
-
             const int chunkSize = 100;
             for (var i = 0; i < files.Count; i += chunkSize)
             {
@@ -237,6 +238,7 @@ public partial class MainWindow
             // A removable drive that was unplugged, a network share that dropped, or a
             // folder the user cannot read is an environmental condition, not a defect.
             // Warning-or-higher events are auto-uploaded as bug reports.
+            await ClearFileListIfCurrentAsync(target, generation);
             _logger.Information(ex,
                 "Could not load the file list for {Purpose} from {InputFolder}: {Message}. " +
                 "Check that the drive or folder is connected and accessible.",
@@ -244,8 +246,20 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
+            await ClearFileListIfCurrentAsync(target, generation);
             _logger.Warning(ex, "Could not load the file list for {Purpose} from {InputFolder}", purpose, inputFolder);
         }
+    }
+
+    /// <summary>Clears a file list on the UI thread only when its scan is still current.</summary>
+    /// <param name="target">File list to clear.</param>
+    /// <param name="generation">Generation of the scan that is finishing.</param>
+    private async Task ClearFileListIfCurrentAsync(ObservableCollection<FileItem> target, int generation)
+    {
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (IsFileListRefreshCurrent(target, generation)) target.Clear();
+        });
     }
 
     /// <summary>

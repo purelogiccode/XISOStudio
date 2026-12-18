@@ -56,7 +56,7 @@ public partial class AboutWindow : Window
         }
         catch (Exception ex)
         {
-            _logger.Error(ex, "Unable to open link: {Uri}", url);
+            _logger.Information(ex, "Unable to open link: {Uri}", url);
             ShowErrorSafe($"Unable to open link: {ex.Message}");
         }
     }

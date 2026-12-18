@@ -183,10 +183,12 @@ public static class PathHelper
         if (NetworkErrorPatterns.Any(pattern => message.Contains(pattern, StringComparison.OrdinalIgnoreCase)))
             return true;
 
-        // "device" can appear in non-network errors like "The device is not ready" (ERROR_NOT_READY)
-        // or a hardware "I/O device error" (ERROR_IO_DEVICE); neither is a network failure.
+        // "device" can appear in non-network errors like "The device is not ready" (ERROR_NOT_READY),
+        // a full disk ("No space left on device" on Unix), or a hardware "I/O device error"
+        // (ERROR_IO_DEVICE); none is a network failure.
         if (message.Contains("device", StringComparison.OrdinalIgnoreCase) &&
             !message.Contains("device is not ready", StringComparison.OrdinalIgnoreCase) &&
+            !message.Contains("no space left on device", StringComparison.OrdinalIgnoreCase) &&
             !MatchesDeviceIoPatterns(message))
         {
             return true;
@@ -223,38 +225,47 @@ public static class PathHelper
     }
 
     /// <summary>
+    /// Unix errno ENOSPC: no space left on the device.
+    /// </summary>
+    private const int UnixErrorNoSpace = 28;
+
+    /// <summary>
     /// Determines if an exception is related to disk space issues.
-    /// Checks HResult codes for ERROR_DISK_FULL and ERROR_HANDLE_DISK_FULL,
+    /// Checks HResult codes for ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL and Unix ENOSPC,
     /// as well as multilingual error messages.
     /// </summary>
     /// <param name="ex">Exception to inspect.</param>
     /// <returns><c>true</c> when the exception indicates a full disk; otherwise <c>false</c>.</returns>
     public static bool IsDiskSpaceError(Exception ex)
     {
-        if (ex is IOException ioEx)
+        for (Exception? current = ex; current is not null; current = current.InnerException)
         {
-            var hResult = ioEx.HResult & 0xFFFF;
-            if (hResult is 0x70 or 0x27) return true; // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL
+            if (current is IOException ioEx)
+            {
+                var hResult = ioEx.HResult & 0xFFFF;
+                if (hResult is 0x70 or 0x27) return true; // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL
+
+                if (!OperatingSystem.IsWindows() &&
+                    (ioEx.HResult == UnixErrorNoSpace || hResult == UnixErrorNoSpace))
+                {
+                    return true;
+                }
+            }
+
+            var message = current.Message;
+            if (message.Contains("Not enough space", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("not enough disk space", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("insufficient disk space", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("Disk full", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("No space left on device", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("Espace insuffisant", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("disque plein", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
         }
 
-        if (ex.InnerException is IOException innerIoEx)
-        {
-            var hResult = innerIoEx.HResult & 0xFFFF;
-            if (hResult is 0x70 or 0x27) return true;
-        }
-
-        var message = ex.Message;
-        if (ex.InnerException != null)
-        {
-            message += " " + ex.InnerException.Message;
-        }
-
-        return message.Contains("Not enough space", StringComparison.OrdinalIgnoreCase) ||
-               message.Contains("not enough disk space", StringComparison.OrdinalIgnoreCase) ||
-               message.Contains("insufficient disk space", StringComparison.OrdinalIgnoreCase) ||
-               message.Contains("Disk full", StringComparison.OrdinalIgnoreCase) ||
-               message.Contains("Espace insuffisant", StringComparison.OrdinalIgnoreCase) ||
-               message.Contains("disque plein", StringComparison.OrdinalIgnoreCase);
+        return false;
     }
 
     /// <summary>
@@ -486,6 +497,16 @@ public static class PathHelper
     }
 
     /// <summary>
+    /// Determines whether an exception is the wrapper thrown by
+    /// <see cref="ResolveTempDirectory"/> when no writable drive could host the temp folder.
+    /// </summary>
+    /// <param name="exception">Exception to inspect; may be <c>null</c>.</param>
+    /// <returns><c>true</c> for the temp-directory creation failure wrapper; otherwise <c>false</c>.</returns>
+    internal static bool IsTempDirectoryCreationError(Exception? exception) =>
+        exception is IOException &&
+        exception.Message.StartsWith("Unable to create temporary files.", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Adds the standard safety buffer (10% or 200 MB, whichever is larger) to a required
     /// size, saturating at <see cref="long.MaxValue" /> so extreme sizes cannot wrap around
     /// and make an undersized drive look sufficient.
@@ -662,6 +683,7 @@ public static class PathHelper
 
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
+            token.ThrowIfCancellationRequested();
             try
             {
                 File.Delete(filePath);
@@ -682,7 +704,8 @@ public static class PathHelper
                     "Close the application using the file and run the conversion again.", fileName);
                 return false;
             }
-            catch (Exception ex) when (IsDiskSpaceError(ex) || IsDeviceIoError(ex) || IsNetworkError(ex) ||
+            catch (Exception ex) when (IsDiskSpaceError(ex) || IsDeviceIoError(ex) || IsDeviceNotReadyError(ex) ||
+                                       IsNetworkError(ex) ||
                                        ex is UnauthorizedAccessException or DirectoryNotFoundException)
             {
                 logger.Information(ex,

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using CCISharp;
 using System.Security.Principal;
 using XISOStudio.Interfaces;
@@ -549,6 +550,37 @@ public sealed class XisoSharpServiceTests : IDisposable
         return isoPath;
     }
 
+    private string CreateXisoWithUnpatchedMediaEnableXbe(string name, bool includeSystemUpdate = false)
+    {
+        var sourceDir = Path.Combine(_tempRoot, "source-media-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(sourceDir);
+        File.WriteAllBytes(Path.Combine(sourceDir, "default.xbe"), CreateXbeWithMediaEnablePattern());
+        if (includeSystemUpdate)
+        {
+            var updateDir = Directory.CreateDirectory(Path.Combine(sourceDir, "$SystemUpdate")).FullName;
+            File.WriteAllText(Path.Combine(updateDir, "su.bin"), "system update payload");
+        }
+
+        var isoPath = Path.Combine(_tempRoot, name);
+        using (XisoLibraryScope.Enter())
+        {
+            Assert.Equal(0, XisoWriter.PackFromDirectory(sourceDir, isoPath));
+        }
+
+        RemoveOptimizedTag(isoPath);
+        return isoPath;
+    }
+
+    private static byte[] CreateXbeWithMediaEnablePattern()
+    {
+        // The 8-byte pattern XISOSharp rewrites by default when packing .xbe files.
+        byte[] pattern = [0xE8, 0xCA, 0xFD, 0xFF, 0xFF, 0x85, 0xC0, 0x7D];
+        var xbe = new byte[8192];
+        "XBEH"u8.CopyTo(xbe);
+        pattern.CopyTo(xbe, 0x100);
+        return xbe;
+    }
+
     private static List<int> ParsePercents(IReadOnlyList<BatchOperationProgress> reports, string prefix)
     {
         var percents = new List<int>();
@@ -1082,6 +1114,52 @@ public sealed class XisoSharpServiceTests : IDisposable
 
         Assert.Equal(FileProcessingStatus.Converted, status);
         Assert.True(File.Exists(Path.Combine(outputFolder, "xbla-zar.zar")));
+    }
+
+    [Theory]
+    [InlineData(OutputFormat.Xiso)]
+    [InlineData(OutputFormat.Cso)]
+    [InlineData(OutputFormat.Cci)]
+    public async Task ConversionDoesNotApplyXbeMediaEnablePatch(OutputFormat format)
+    {
+        // Real Redump images contain .xbe files matching XISOSharp's media-enable pattern.
+        // XISO Studio must preserve those bytes: patching them makes conversion validation
+        // report ChecksumMismatch on otherwise identical files and alters the source data.
+        var isoPath = CreateXisoWithUnpatchedMediaEnableXbe($"media-{format}.iso");
+        var sourceHash = XisoReader.ComputeFileHash(isoPath, "/default.xbe", HashAlgorithmName.SHA256);
+        var service = CreateService();
+        var outputFolder = Path.Combine(_tempRoot, "out-" + format);
+        var extension = format switch
+        {
+            OutputFormat.Xiso => "iso",
+            OutputFormat.Cso => "cso",
+            OutputFormat.Cci => "cci",
+            _ => throw new ArgumentOutOfRangeException(nameof(format), format, null)
+        };
+        var outputPath = Path.Combine(outputFolder, "game." + extension);
+
+        var status = await service.ConvertIsoAsync(isoPath, outputFolder, "game." + extension, format, false, true,
+            new CollectingProgress(), CancellationToken.None);
+
+        Assert.Equal(FileProcessingStatus.Converted, status);
+        Assert.True(File.Exists(outputPath));
+        Assert.Equal(sourceHash, XisoReader.ComputeFileHash(outputPath, "/default.xbe", HashAlgorithmName.SHA256));
+    }
+
+    [Fact]
+    public async Task XisoSkipSystemUpdateWithIntegrityCheckDoesNotApplyXbeMediaEnablePatch()
+    {
+        var isoPath = CreateXisoWithUnpatchedMediaEnableXbe("media-su.iso", includeSystemUpdate: true);
+        var sourceHash = XisoReader.ComputeFileHash(isoPath, "/default.xbe", HashAlgorithmName.SHA256);
+        var service = CreateService();
+        var outputFolder = Path.Combine(_tempRoot, "out-media-su");
+
+        var status = await service.ConvertIsoAsync(isoPath, outputFolder, "media-su.iso", OutputFormat.Xiso, true, true,
+            new CollectingProgress(), CancellationToken.None);
+
+        Assert.Equal(FileProcessingStatus.Converted, status);
+        var outputPath = Path.Combine(outputFolder, "media-su.iso");
+        Assert.Equal(sourceHash, XisoReader.ComputeFileHash(outputPath, "/default.xbe", HashAlgorithmName.SHA256));
     }
 
     [Fact]
