@@ -49,7 +49,7 @@ jobs:
           fi
           VERSION="${TAG#release_}"
           mapfile -t versions < <(grep -oE '<(Version|AssemblyVersion|FileVersion)>[^<]+' XISOStudio/XISOStudio.csproj \
-            | sed -E 's:^<[^>]+>::' | tr -d '[:space:]')
+            | sed -E 's:^<[^>]+>::; s:[[:space:]]::g')
           if [[ ${#versions[@]} -ne 3 ]]; then
             echo "::error::Expected exactly Version, AssemblyVersion and FileVersion in XISOStudio/XISOStudio.csproj (found ${#versions[@]})."
             exit 1
