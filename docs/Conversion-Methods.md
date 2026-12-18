@@ -44,6 +44,7 @@ XISOSharp Output:
 - **Already-optimized files are skipped** — images carrying the optimized tag are not converted again.
 - **Optional `$SystemUpdate` skipping** for extra space savings — also honored for already-optimized inputs written as CSO/CHD (they are rewritten through the filter before packing).
 - **Optional output integrity check** — the new XISO is structurally audited, then every non-CHD output is compared with its source (file paths, sizes and per-file SHA-256 hashes). A deliberate `$SystemUpdate` removal is not counted as a mismatch.
+- **Lossless file data** - `.xbe` files are copied byte-for-byte; the library's optional media-enable patch is disabled for every conversion, decompression, repair and salvage operation so Redump-style sources are preserved and checksum validation stays exact.
 - Integrated with the application's progress reporting, cancellation, and disk monitoring.
 
 ## Output Formats
@@ -76,10 +77,12 @@ The **Decompress** tab turns container images back into a plain sector image:
 | `.chd` | the decompressed `ChdImageStream` is copied to an ISO |
 | GOD/SVOD header (its `.data` folder is resolved automatically) | the mapped logical image is copied to an ISO |
 
-Plain `.iso`/`.xiso`/`.img` inputs are listed but skipped as already uncompressed. Single-file
-XBLA/XBLIG STFS packages are not sector images and are rejected with a pointer to the Convert tab.
-Each result can be structurally audited before it is reported as successful, and **Delete Originals**
-removes the source image (including every part of a split set) only after a successful decompression.
+Plain `.iso`/`.xiso`/`.img` inputs are listed but skipped as already uncompressed; a split
+`.1.iso` set is a logical image and is decompressed as a whole through its first part instead.
+Single-file XBLA/XBLIG STFS packages are not sector images and are rejected with a pointer to the
+Convert tab. Each result can be structurally audited before it is reported as successful, and
+**Delete Originals** removes the source image (including every part of a split set or GOD/SVOD
+container) only after a successful decompression.
 
 ---
 

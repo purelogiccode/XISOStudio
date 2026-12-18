@@ -50,8 +50,9 @@ GitHub Actions; no local machine is required to cut a release.
 
 1. **Test** - runs the suite natively on Windows x64/ARM64, Linux x64/ARM64 and macOS Apple Silicon
    against the tagged commit.
-2. **Version guard** - the tag must match `<Version>`, `<AssemblyVersion>`, and `<FileVersion>` in
-   `XISOStudio/XISOStudio.csproj`. A mismatch fails the release before anything is published.
+2. **Version guard** - the tag must match every one of `<Version>`, `<AssemblyVersion>` and
+   `<FileVersion>` in `XISOStudio/XISOStudio.csproj` (exactly those three entries are required). A
+   mismatch fails the release before anything is published.
 3. **Build packages** - publishes each RID with `--self-contained false -p:PublishSingleFile=true
    -p:IncludeNativeLibrariesForSelfExtract=true`, then runs the platform packaging scripts:
    `packaging/windows/package.ps1`, `packaging/linux/package.sh` and `packaging/macos/package.sh`.
@@ -151,9 +152,9 @@ absent, the sync step is skipped with a notice.
 5. Tag and push:
 
    ```bash
-   git tag release_3.3.3
+   git tag release_3.3.4
    git push origin master
-   git push origin release_3.3.3
+   git push origin release_3.3.4
    ```
 
 6. The tag triggers the *Release* workflow, which tests, validates, builds all packages, and

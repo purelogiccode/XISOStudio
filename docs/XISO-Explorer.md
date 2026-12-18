@@ -8,7 +8,7 @@
 
 ---
 
-The **Explorer** tab provides a native file browser for Xbox and Xbox 360 images and archives. It reads the XDVDFS filesystem directly from ISO/CISO/CCI and GOD/SVOD images through the [XISOSharp](https://github.com/purelogiccode/XISOSharp) 2.1 `XisoImage`/`XisoImageSource` facade (StfsSharp-backed for GOD and CCISharp-backed for CCI), the CHD image through [CHDSharp](https://github.com/purelogiccode/CHDSharp) (decompressed on demand, with an LRU hunk cache and background read-ahead), the ZAR archive tree through ZArchiveSharp, and single-file XBLA/XBLIG **STFS packages** through StfsSharp, so you can inspect images without extracting anything. The file picker sits at the top with the explorer list below it, and the right-hand details panel shows title metadata, container details, checksums and image previews.
+The **Explorer** tab provides a native file browser for Xbox and Xbox 360 images and archives. It reads the XDVDFS filesystem directly from ISO/CISO/CCI and GOD/SVOD images through the [XISOSharp](https://github.com/purelogiccode/XISOSharp) 2.2 `XisoImage`/`XisoImageSource` facade (StfsSharp-backed for GOD and CCISharp-backed for CCI), the CHD image through [CHDSharp](https://github.com/purelogiccode/CHDSharp) (decompressed on demand, with an LRU hunk cache), the ZAR archive tree through ZArchiveSharp, and single-file XBLA/XBLIG **STFS packages** through StfsSharp, so you can inspect images without extracting anything. The file picker sits at the top with the explorer list below it, and the right-hand details panel shows title metadata, container details, checksums and image previews.
 
 ## Opening an Image
 
@@ -101,7 +101,7 @@ ZAR archives use the library's hardened extractor, and CHD images are unpacked t
 ## Split and Join
 
 - **Split...** splits the open plain `.iso`/`.xiso` image into sector-aligned `<name>.1.iso`, `<name>.2.iso`, … parts using the conservative FATX size cap (4 GiB − 16 MiB). Part numbers beyond the first are hidden from the file lists so a split set appears once.
-- **Join...** reassembles a set starting at its `.1.iso` part, validates the result, and opens the joined image in the explorer. If the derived `.iso` name already exists, you are asked before it is replaced. Only a file named `<name>.1.iso` can start a join: selecting a continuation part, a plain ISO, or a compressed container such as `.zar`/`.cso`/`.cci` shows an explanation instead of calling the joiner.
+- **Join...** reassembles a set starting at its `.1.iso` part, validates the result, and opens the joined image in the explorer. If the derived `.iso` name already exists, you are asked before it is replaced; the join is written to a temporary file first so a failed or canceled join cannot destroy the existing image. Only a file named `<name>.1.iso` can start a join: selecting a continuation part, a plain ISO, or a compressed container such as `.zar`/`.cso`/`.cci` shows an explanation instead of calling the joiner.
 
 ## Notes and Limitations
 
@@ -122,8 +122,14 @@ ZAR archives use the library's hardened extractor, and CHD images are unpacked t
   threshold, and stale drag state is discarded when the button is released or pointer capture is lost.
 - An image that another program keeps open (sync client, antivirus, another application) can still be
   browsed: the explorer opens images with read/write sharing, including split `.1.cso` part sets.
-  If the file is held exclusively, the explorer explains that the image is in use — since **3.1.0**
+  Metadata, container details, XBE previews and GOD/SVOD folder resolution use the same share-aware
+  reads, so the details panel stays populated while a writer holds the file or header open. Since
+  **3.3.4** stale explorer loads, previews and hash jobs are discarded when a newer image is opened.
+  If the file is held exclusively, the explorer explains that the image is in use - since **3.1.0**
   this expected condition no longer generates an automatic bug report.
+- Since **3.3.4**, double-click extraction and drag-out reject image entry names that are not safe
+  single host file names (separators, drive-qualified paths, or Windows device names), and duplicate
+  names selected for one drag are written to unique temporary files.
 - Files with no associated application (Xbox `.xex` executables, `*.pak.xen` assets) cannot be launched
   by the operating system; since **3.1.0** the extracted copy is revealed in your file manager with an
   explanatory message instead of generating an automatic bug report.

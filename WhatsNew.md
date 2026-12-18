@@ -2,6 +2,54 @@
 
 <!-- Keep this file focused on the newest release. Full history lives in docs/Release-Notes.md. -->
 
+## Version 3.3.4
+
+**Release date:** December 2026
+
+Version 3.3.4 fixes conversion validation failures caused by XISOSharp's
+optional `.xbe` media-enable patch (GitHub issue #5) and applies a deep-review
+pass across file handling, explorer metadata, UI state, packaging, and bug
+reporting. Converted images are now byte-identical to their source, split sets
+and GOD containers are handled consistently on cloud and move paths, and
+expected environmental conditions stay out of automatic bug reports.
+
+### Highlights
+
+- **`.xbe` files are preserved byte-for-byte (issue #5)** - XISOSharp's optional
+  media-enable patch is disabled for every conversion, decompression, salvage
+  and repair operation through `XisoLibraryScope`. Sources that contain the
+  patch pattern are no longer rewritten, so source-vs-output validation no
+  longer reports checksum mismatches.
+- **Locked images remain fully browsable** - metadata, container details, XBE
+  previews and GOD/SVOD folder resolution use share-aware reads, including a
+  fallback for GOD titles while a writer holds the header open. Explorer loads,
+  directory navigation, XBE previews and hash jobs use generation guards so
+  stale results cannot overwrite a newer image.
+- **Safer multi-part and cloud workflows** - split `.1.iso` sets are
+  decompressed as one image and hidden continuation parts no longer appear as
+  convertible files. Cloud copies preserve `.1.iso` names and GOD header/data
+  layout, Replace Originals removes every part and GOD fragment, extensionless
+  STFS packages convert from explicit file lists, and multi-part moves reject
+  destination collisions before moving anything and roll back on failure.
+- **Safer explorer and recovery actions** - join writes to a temporary file
+  before replacing an existing image, repair/salvage/split/join participate in
+  window-close waits and Cancel, unsafe image entry names are refused in
+  temporary extractions, duplicate drag names are made unique, XBE preview
+  streams are released, and the startup failure path exits instead of hanging.
+- **Quieter, more accurate error handling** - cloud provider errors are detected
+  through inner exceptions, disk-full detection handles Unix `ENOSPC`, archives
+  pre-check FAT32 4 GB limits per entry, and file-too-large catches cover CHD,
+  compression and decompression. Locked or missing ZAR/CHD/STFS images count as
+  unavailable rather than invalid, nested `$SystemUpdate` folders are ignored by
+  validation, and picker/dialog/link failures log at Information.
+- **Bug reports, packaging and CI hardening** - fatal shutdown paths no longer
+  send duplicate reports, the URL opener accepts only HTTP/HTTPS, temp-path
+  checks canonicalize symlinks, the Linux packaging script uses an absolute
+  output path with partial-AppImage cleanup, and the release workflow requires
+  exactly matching `Version`, `AssemblyVersion` and `FileVersion` fields.
+- **Tests** - 1,764 passing; InspectCode reports 0 findings; the solution builds
+  with 0 warnings.
+
 ## Version 3.3.3
 
 **Release date:** December 2026

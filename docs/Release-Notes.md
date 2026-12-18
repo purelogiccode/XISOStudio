@@ -12,6 +12,7 @@
 
 | Version | Date | Summary |
 |:---|:---|:---|
+| [3.3.4](#334) | December 2026 | Reliability and review patch: `.xbe` media-enable patching is disabled so conversions stay byte-identical (issue #5); locked images stay browsable; split/GOD/cloud workflows, recovery actions, explorer state, packaging and bug reporting are hardened (1,764 tests passing) |
 | [3.3.3](#333) | December 2026 | Reliability patch: valid 7z archives with LZMA2 dictionaries larger than SharpCompress supports now extract through the bundled 7-Zip CLI, and Unix `EFBIG` destination limits are recognized as environmental with actionable guidance (1,732 tests passing) |
 | [3.3.2](#332) | December 2026 | Archive and cleanup patch: every ISO in multi-image archives is converted, single-image outputs use the archive name, split ISO sets are read through their first part, and disconnected network drives no longer stall temporary-folder cleanup (1,725 tests passing) |
 | [3.3.1](#331) | December 2026 | Reliability patch: damaged-installation engine errors are handled without unhandled-exception bug reports across browse/drag/open/navigate/split/join; vanished source paths no longer report failed original deletions; XISOSharp 2.2.0, ZArchiveSharp 1.5.0, Avalonia 12.2.1 and Serilog 4.4.2 (1,718 tests passing) |
@@ -34,6 +35,64 @@
 | [2.6.0](https://github.com/purelogiccode/XISOStudio/releases/tag/release_2.6.0) | June 2026 | 7-Zip CLI fallback, multilingual network errors, disk-space handling |
 
 ---
+
+## 3.3.4
+
+*December 2026*
+
+**Lossless conversion and deep-review reliability patch.** XISOSharp's optional
+`.xbe` media-enable patch is disabled everywhere so converted images match
+their source byte-for-byte (GitHub issue #5), and a codebase review fixed
+file-handling, explorer, recovery, packaging, and reporting edge cases.
+
+### Highlights
+
+- **`.xbe` files are preserved (issue #5)** - `XisoLibraryScope` serializes
+  XISOSharp writes and always disables `Logger.MediaEnable`. Conversions,
+  decompression, repair and salvage keep `.xbe` bytes unchanged, so conversion
+  validation no longer reports checksum mismatches for sources that contain the
+  patch pattern.
+- **Locked images remain browsable** - title metadata, optimized tags, XBE
+  previews and GOD/SVOD folder resolution read with `FileShare.ReadWrite`.
+  StfsSharp's path-based GOD title reader is backed by a share-aware XContent
+  fallback, and explorer/directory/XBE/hash jobs use generation guards so a
+  slower previous image cannot overwrite a newer one. Failed explorer loads are
+  retired and cleared without affecting a newer explorer.
+- **Split sets, GOD containers and cloud paths** - split `.1.iso` inputs are
+  decompressed as one image and continuation parts are excluded from the
+  Convert list. Cloud copies preserve split part names and GOD header/data
+  layout; Replace Originals deletes every part and removes an emptied `.data`
+  folder. Extensionless STFS packages convert from explicit file lists, the
+  same-path guard checks the original input path, and multi-part moves reject
+  destination collisions before moving anything and roll back earlier parts if
+  a later move fails.
+- **Explorer and recovery safety** - Join writes to a temporary file before
+  replacing an existing image; Repair, Salvage, Split and Join register with
+  window-close waiting and Cancel; repair counts only successful images; unsafe
+  image entry names are rejected in temporary extractions and duplicate drag
+  names are made unique; XBE preview streams are disposed on failure/stale
+  loads; the file list clears immediately during rescans; cloud retry prompts
+  are canceled with the batch; startup exceptions shut the application down
+  cleanly instead of leaving it running without a window.
+- **Expected conditions stay quiet** - cloud provider errors are detected
+  through inner exceptions, Unix `ENOSPC` is treated as a full disk, temp-path
+  checks resolve symlinks, archive extraction pre-checks FAT32's 4 GB limit for
+  the largest entry, and file-too-large handling covers CHD, compression and
+  decompression. Locked/missing ZAR, CHD and STFS inputs are treated as
+  unavailable instead of invalid images; nested `$SystemUpdate` folders are
+  ignored by validation; dialog, picker and link failures log at Information.
+- **Reporting, packaging and CI** - fatal shutdown paths report once (the
+  Serilog sink skips externally reported events), the URL opener accepts only
+  HTTP/HTTPS URLs, the Linux packaging script resolves the output directory to
+  an absolute path and deletes a partial AppImage before retrying, the message
+  box waits for the modal dialog before reading its result, and the release
+  workflow requires exactly matching `Version`, `AssemblyVersion` and
+  `FileVersion` entries.
+
+### Tests
+
+- **1,764 tests passing**, InspectCode reports 0 findings, solution builds with
+  0 warnings.
 
 ## 3.3.3
 

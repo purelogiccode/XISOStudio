@@ -34,6 +34,7 @@ CSharp_XISOStudio.sln
 │       ├── ChdService.cs                CHD conversion via the CHDSharp library
 │       ├── ImageConversionService.cs    CSO/CCI/ZAR/CHD/GOD decompression back to plain ISO
 │       ├── ConversionValidationService.cs  Source-vs-output tree/size/SHA-256 comparison
+│       ├── XisoLibraryScope.cs          Serializes XISOSharp writes and disables .xbe media-enable patching
 │       ├── ImageHashService.cs          CRC-32/MD5/SHA-1/SHA-256/SHA3-256 and xdvdfs tree hashes
 │       ├── XisoRecoveryService.cs       In-place repair and salvage-to-ISO
 │       ├── XisoSplitService.cs          FATX split/join for plain ISO images
@@ -41,7 +42,7 @@ CSharp_XISOStudio.sln
 │       ├── ImageExplorerFactory.cs      Opens the right IImageExplorer (XISO/CISO/CCI/GOD, ZAR or CHD)
 │       ├── XisoImageExplorer.cs         IImageExplorer over ISO/CSO/CCI/GOD via XisoImage + metadata/XBE assets
 │       ├── ZarImageExplorer.cs          IImageExplorer over ZAR via ZArchiveReader (zip-slip safe)
-│       ├── ChdImageExplorer.cs          IImageExplorer over CHD via CHDSharp + XISOSharp (read-ahead, on-demand)
+│       ├── ChdImageExplorer.cs          IImageExplorer over CHD via CHDSharp + XISOSharp (on-demand, LRU hunk cache)
 │       ├── StfsImageExplorer.cs         IImageExplorer over XBLA/XBLIG STFS packages via StfsSharp
 │       ├── ImagePaths.cs                Shared internal-path normalization helpers
 │       ├── FileExtractorService.cs      Archive handling (zip/7z/rar), locked-file retries
@@ -128,7 +129,7 @@ MainWindow (Decompress tab)
               ├─ CISO/CSO   ──► CisoReader.DecompressToIso
               ├─ CCI        ──► XisoCci.DecompressToIso
               ├─ ZAR        ──► XisoZarchive.ConvertZarToIso
-              ├─ CHD        ──► ChdImageStream copy (read-ahead enabled)
+              ├─ CHD        ──► ChdImageStream copy (read-ahead disabled, LRU hunk cache)
               └─ GOD/SVOD   ──► XisoImageSource.OpenRead copy
 ```
 
@@ -164,7 +165,8 @@ Safety characteristics of the pipeline:
 - **Unique output names** — output paths are reserved per batch, so two inputs with the same base name cannot overwrite each other.
 - **Per-file isolation** — an unreadable, missing, or invalid file is reported individually and never aborts the remaining batch.
 - **Age- and ownership-checked temp cleanup** — only app-created GUID work folders older than six hours are deleted, so user folders and another instance's active work folders are safe.
-- **Lease-guarded explorer** — background copy-outs hold an explorer lease; the explorer is never disposed mid-extraction, and the close flow is reentrancy-guarded.
+- **Lease-guarded explorer** - background copy-outs hold an explorer lease; the explorer is never disposed mid-extraction, loads and previews/hash jobs are generation-guarded, and the close flow is reentrancy-guarded.
+- **Shared reads and scoped library state** - metadata, title/XBE reads and GOD folder resolution use share-aware streams (`FileShare.ReadWrite`), while `XisoLibraryScope` serializes XISOSharp write operations and keeps `.xbe` media-enable patching disabled.
 - **Cancellation is cooperative** — child processes and I/O loops observe a `CancellationToken`; cleanup runs with `CancellationToken.None` so it cannot mask the original error.
 
 ## Logging
@@ -173,7 +175,7 @@ Logging uses a single [Serilog](https://serilog.net/) pipeline configured by `Ap
 
 1. **UI** (`UiLogSink`) — timestamped lines in the on-screen log pane. The window queues them in a bounded buffer (`LogViewBuffer`, newest 2,000 lines) and updates the viewer in throttled batches (500 lines per 100 ms), so a logging burst can neither queue one dispatcher callback per line nor grow the text control without limit; a re-entrancy guard keeps a failing viewer from feeding back into the pipeline. XISOSharp's chunked console output is reassembled into complete, sanitized lines (`LibraryOutputLineBuffer`) first, so its backspace/space progress animation never floods the viewer.
 2. **File** — rolling daily log under the per-user application-data folder (`%LocalAppData%\XISOStudio\logs` on Windows, `~/.local/share/XISOStudio/logs` or `~/Library/Application Support/XISOStudio/logs` elsewhere) as `log-*.txt` (10 MB per file, 14 files retained) with level and exception details.
-3. **Bug report** (`BugReportSink`) — every event at **Warning or higher** is forwarded to the bug report API (fire-and-forget, never throws). Avalonia framework events (`SourceContext = "Avalonia"`) are written to the viewer and log file but excluded from automatic reports.
+3. **Bug report** (`BugReportSink`) - every event at **Warning or higher** is forwarded to the bug report API (fire-and-forget, never throws). Avalonia framework events (`SourceContext = "Avalonia"`) and events already reported synchronously by a fatal shutdown path (`ReportedExternally`) are written to the viewer and log file but excluded from automatic reports.
 
 Avalonia's own diagnostics are routed into the same pipeline by `AvaloniaSerilogSink`, which is installed before the platform subsystems start so startup warnings are captured too.
 
@@ -183,7 +185,7 @@ Services inject `Serilog.ILogger` and log with structured message templates. Exp
 
 Three layers of defense:
 
-1. **Global handlers** in `App` (`AppDomain.UnhandledException`, `Dispatcher.UIThread.UnhandledException`, `TaskScheduler.UnobservedTaskException`) log through Serilog and keep the app alive where possible; fatal shutdown paths also send a blocking report. A missing or damaged engine assembly is classified as an installation problem: it is logged at Information, shows the reinstall guidance once per session, and is never uploaded as an application defect - even when an async UI handler fails to compile before its own catches are active.
+1. **Global handlers** in `App` (`AppDomain.UnhandledException`, `Dispatcher.UIThread.UnhandledException`, `TaskScheduler.UnobservedTaskException`) log through Serilog and keep the app alive where possible; fatal shutdown paths also send a blocking report once (the sink skips the duplicate) and shut down the desktop lifetime when startup cannot continue. A missing or damaged engine assembly is classified as an installation problem: it is logged at Information, shows the reinstall guidance once per session, and is never uploaded as an application defect - even when an async UI handler fails to compile before its own catches are active.
 2. **Per-operation catches** translate known failure classes (disk full, access denied, FAT32 limits, locked files, invalid images, missing engine assemblies, vanished source paths) into user-facing messages and log at an appropriate level.
 3. **Automatic bug reports** are sent by the Serilog `BugReportSink` for Warning+ events, with complete environment, error, and exception sections; expected environmental errors stay at Information level and are shown to the user instead.
 
@@ -203,7 +205,7 @@ Three layers of defense:
 ## Testing
 
 The `XISOStudio.Tests` project (xUnit, Moq) covers models, services, and helper utilities with
-**1,452 tests**:
+**1,764 tests**:
 
 ```bash
 dotnet test CSharp_XISOStudio.sln

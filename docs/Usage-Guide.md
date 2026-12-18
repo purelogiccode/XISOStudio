@@ -150,7 +150,7 @@ The toolbar also provides:
 - **Extract all…** — writes the whole image to a folder (safe name sanitizing, per-file error containment, optional skip-existing resume).
 - **Compute hashes** — CRC-32, MD5, SHA-1, SHA-256, SHA3-256 and the xdvdfs-compatible sorted-path SHA3-256 tree hash, with a Copy button.
 - **Split…** — splits the open plain ISO into sector-aligned parts for FAT32/FATX drives (4 GiB − 16 MiB per part).
-- **Join…** — reassembles a split `.1.iso`/`.2.iso` set into a single ISO and audits the result.
+- **Join…** — reassembles a split `.1.iso`/`.2.iso` set into a single ISO, audits the result, and writes through a temporary file before replacing an existing output.
 
 ---
 

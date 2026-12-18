@@ -29,7 +29,20 @@ FAT32 cannot store files larger than 4 GB. Modern game images routinely exceed t
 
 - Use an **NTFS** or **exFAT** drive as the output destination.
 
-Both conversion and decompression pre-check the destination's filesystem before writing, so a FAT32 output is refused with a clear message instead of failing after the 4 GB mark. This is an environmental condition: it is logged at Information level and does **not** generate a bug report.
+Conversion and decompression pre-check the destination's filesystem before writing, so a FAT32
+output is refused with a clear message instead of failing after the 4 GB mark. Since **3.3.4**
+archive extraction also checks the largest entry in the archive up front, and late file-too-large
+failures are handled for CHD encoding, compression and decompression as well as archives. This is
+an environmental condition: it is logged at Information level and does **not** generate a bug report.
+
+### Converted `.xbe` checksum differs / output validation fails
+
+The optional media-enable patch sometimes built into XISOSharp rewrites a small pattern inside
+`.xbe` files, which made converted images differ from their Redump source and caused output
+validation to report checksum mismatches. Since **3.3.4** the application disables that patch for
+every conversion, decompression, salvage and repair operation: `.xbe` files are copied byte-for-byte
+and conversion validation matches the source. Converted images from older versions that were
+patched can be reconverted with the current release.
 
 ### Access to the path is denied
 
@@ -48,8 +61,9 @@ Another program (most commonly antivirus real-time scanning, a cloud-sync client
 - Since **3.1.1** the probe shares the file for read, write, and delete, so a download client holding the archive for writing is not mistaken for an exclusive lock; the *"currently in use by another process"* message is classified as environmental and never uploaded.
 - If the message persists, add your working folders to your antivirus exclusion list or close the program that holds the file - including the download client if the file is still being downloaded.
 - Files created moments ago are especially prone to this while the antivirus scans them; the retry logic exists precisely for this case.
-- A file that stays locked after the retries is reported as failed (or left in place) but is **not sent as an automatic bug report** — since 3.0.1 the application treats persistent locks as environmental and logs them at Information level.
+- A file that stays locked after the retries is reported as failed (or left in place) but is **not sent as an automatic bug report** - since 3.0.1 the application treats persistent locks as environmental and logs them at Information level.
 - The same applies to an existing output file that must be replaced: the delete is retried briefly, and if the file stays locked (for example, an emulator is still running the previous result) the conversion is reported as failed with guidance to close the program using it. Locked outputs are never uploaded as bugs.
+- In the Explorer, an image or GOD/SVOD header held open for writing by a sync client or antivirus can still be browsed with full metadata, container details and XBE previews - since **3.3.4** these reads share the file for read/write and the GOD title reader falls back to a share-aware header read.
 
 ### The existing output file is in use
 
@@ -90,6 +104,10 @@ Network paths are fully supported. Transient network failures are retried automa
 Files stored in cloud-sync folders may not be physically present on disk (online-only).
 
 - The application detects this and retries with exponential backoff while the provider hydrates the file.
+- Since **3.3.4**, cloud copies preserve split-set part names (`.1.iso`/`.2.iso`) and GOD/SVOD
+  header/data layout, and a stopped cloud provider is detected even when its error is wrapped in an
+  inner exception. **Replace Originals** removes all split parts and GOD fragments, and canceling a
+  batch dismisses any pending cloud retry prompt immediately.
 - For very large batches, right-click the folder in Explorer and choose **Always keep on this device** first.
 
 ### Encrypted or password-protected archives

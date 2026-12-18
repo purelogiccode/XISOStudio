@@ -24,7 +24,7 @@
 [![Powered by ZArchiveSharp](https://img.shields.io/badge/Powered%20by-ZArchiveSharp-8A2BE2.svg)](https://github.com/purelogiccode/ZArchiveSharp)
 [![Powered by SharpCompress](https://img.shields.io/badge/Powered%20by-SharpCompress-8A2BE2.svg)](https://github.com/adamhathcock/sharpcompress)
 [![Formats](https://img.shields.io/badge/formats-ISO%20%7C%20XISO%20%7C%20ZAR%20%7C%20CSO%20%7C%20CCI%20%7C%20CHD%20%7C%20GOD-orange.svg)](#supported-formats)
-[![Tests](https://img.shields.io/badge/tests-1732%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-1764%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
 [![Code analyzers](https://img.shields.io/badge/analyzers-Meziantou%20%7C%20Roslynator-blueviolet)](docs/Architecture.md)
 [![Made with C#](https://img.shields.io/badge/Made%20with-C%23-239120.svg?logo=csharp&logoColor=white)](https://dotnet.microsoft.com/languages/csharp)
 [![Nullable](https://img.shields.io/badge/nullable-enabled-blue.svg)](https://learn.microsoft.com/dotnet/csharp/nullable-references)
@@ -66,6 +66,15 @@ Whether you're managing a large collection of Xbox game backups or verifying the
 ---
 
 ## What's New
+
+### v3.3.4 - lossless `.xbe` preservation and reliability fixes
+
+- **`.xbe` files stay byte-identical (issue #5)** - XISOSharp's optional media-enable patch is disabled for conversions, decompression, repair and salvage, so source-vs-output checksum validation no longer fails on Redump images containing the patch pattern.
+- **Locked images remain fully browsable** - metadata, container details, XBE previews and GOD/SVOD folder resolution use share-aware reads and generation guards, including GOD titles while a writer keeps the header open.
+- **Safer split sets, GOD containers and cloud files** - `.1.iso` sets decompress as one image and continuation parts stay out of the Convert list; cloud copies preserve part/GOD layout; Replace Originals removes all parts and GOD fragments; multi-part moves pre-check collisions and roll back on failure; extensionless STFS packages convert from explicit lists; join writes a temporary file before replacing an existing image.
+- **Recovery, explorer and startup hardening** - repair/salvage/split/join respect Cancel and window-close waits, unsafe entry names are refused in temp extractions, stale explorer/hash/XBE results are discarded, XBE preview streams are released, and startup failures exit cleanly.
+- **Fewer false reports and packaging/CI fixes** - cloud-provider and Unix `ENOSPC` handling, FAT32 archive entry pre-checks, nested `$SystemUpdate` validation, unavailable vs. invalid integrity outcomes, duplicate fatal reports removed, HTTP/HTTPS-only URL opener, symlink-aware temp checks, and stricter release version validation.
+- **Tests** - 1,764 tests pass, the solution builds with 0 warnings and InspectCode reports 0 findings.
 
 ### v3.3.3 - large-dictionary 7z archives and Unix size limits
 
