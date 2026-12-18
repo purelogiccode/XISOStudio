@@ -12,6 +12,7 @@
 
 | Version | Date | Summary |
 |:---|:---|:---|
+| [3.3.5](#335) | December 2026 | Automatic updates: downloads the matching package, verifies SHA-256 against `SHA256SUMS.txt`, installs in place after exit and restarts on Windows (ZIP/MSI), Linux (AppImage/tar.gz) and macOS (DMG), with progress, cancel and release-page fallback (1,810 tests passing) |
 | [3.3.4](#334) | December 2026 | Reliability and review patch: `.xbe` media-enable patching is disabled so conversions stay byte-identical (issue #5); locked images stay browsable; split/GOD/cloud workflows, recovery actions, explorer state, packaging and bug reporting are hardened (1,764 tests passing) |
 | [3.3.3](#333) | December 2026 | Reliability patch: valid 7z archives with LZMA2 dictionaries larger than SharpCompress supports now extract through the bundled 7-Zip CLI, and Unix `EFBIG` destination limits are recognized as environmental with actionable guidance (1,732 tests passing) |
 | [3.3.2](#332) | December 2026 | Archive and cleanup patch: every ISO in multi-image archives is converted, single-image outputs use the archive name, split ISO sets are read through their first part, and disconnected network drives no longer stall temporary-folder cleanup (1,725 tests passing) |
@@ -35,6 +36,46 @@
 | [2.6.0](https://github.com/purelogiccode/XISOStudio/releases/tag/release_2.6.0) | June 2026 | 7-Zip CLI fallback, multilingual network errors, disk-space handling |
 
 ---
+
+## 3.3.5
+
+*December 2026*
+
+**Verified automatic updates.** XISO Studio can now update itself in place: it
+selects the release package for the running platform and installation layout,
+downloads it with progress and cancellation, verifies the published SHA-256
+checksum, closes, applies the update through a detached helper and relaunches.
+
+### Highlights
+
+- **In-place update flow** - the startup prompt offers **Download and install it
+  now?**. The shared progress area shows download percentage and preparation
+  steps, and **Cancel** aborts the update without closing the application. After
+  staging, the app closes and the detached helper waits for the old process to
+  exit before replacing files and launching the new version.
+- **Platform-appropriate packages** - Windows portable ZIP folders update in
+  place; Windows MSI installs use Windows Installer with `runas` (UAC prompt);
+  Linux AppImages are replaced atomically beside the existing file; Linux
+  portable tar.gz folders update in place; macOS DMGs replace
+  `XISO Studio.app` via `hdiutil`/`ditto`.
+- **Integrity and extraction safety** - downloads use HTTPS URLs on `github.com`
+  and are verified against `SHA256SUMS.txt` (size and SHA-256) while streaming
+  to `<LocalAppData>/XISOStudio/updates`. ZIP/tar.gz extraction rejects path
+  traversal, links and device entries; files are copied through temporary
+  siblings and moved into place.
+- **Safe fallback and reporting** - automatic updating is offered only for
+  published single-file builds with a writable target and matching trusted
+  package/checksum assets. Otherwise the app offers the release page. Failures
+  are classified as environmental and logged at Information; stale update
+  working folders are removed automatically.
+- **Dependencies** - grouped Dependabot updates for GitHub Actions workflows
+  (`configure-pages@v6`, `deploy-pages@v5`, `download-artifact@8`) and
+  Meziantou.Analyzer 3.0.358.
+
+### Tests
+
+- **1,810 tests passing**, InspectCode reports 0 findings, solution builds with
+  0 warnings.
 
 ## 3.3.4
 

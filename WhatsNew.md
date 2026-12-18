@@ -2,6 +2,40 @@
 
 <!-- Keep this file focused on the newest release. Full history lives in docs/Release-Notes.md. -->
 
+## Version 3.3.5
+
+**Release date:** December 2026
+
+Version 3.3.5 adds **verified automatic updates**. When a newer GitHub release is
+available, XISO Studio can now download the matching package, verify its
+SHA-256 checksum, install it in place after closing, and restart itself -
+while still offering the release page as a fallback.
+
+### Highlights
+
+- **One-click in-place updates** - at startup the update prompt offers to
+  download and install the new version instead of only opening the release
+  page. Download and preparation progress appear in the shared progress area
+  and can be canceled without closing the app.
+- **Package selected for your installation** - Windows portable ZIP folders
+  are updated in place, Windows MSI installations upgrade through Windows
+  Installer (with the expected UAC prompt), Linux AppImages are replaced
+  atomically, Linux portable tar.gz folders are updated in place, and macOS
+  app bundles are replaced from the DMG.
+- **Verified and safe** - packages are downloaded over HTTPS from
+  `github.com` and checked against the release's `SHA256SUMS.txt`. ZIP and
+  tar.gz payloads reject path traversal, links and device entries; update
+  files are verified before the detached helper waits for the running app to
+  exit, replaces files atomically, and relaunches the updated version.
+- **Graceful fallback** - automatic updating is unavailable for development
+  builds, read-only application folders, missing packages or missing/invalid
+  checksums; those cases (and download failures) log at Information and offer
+  the release page for a manual update instead of generating a bug report.
+- **Dependencies** - GitHub Actions workflow actions and
+  Meziantou.Analyzer 3.0.358 updated via Dependabot.
+- **Tests** - 1,810 passing; InspectCode reports 0 findings; the solution
+  builds with 0 warnings.
+
 ## Version 3.3.4
 
 **Release date:** December 2026

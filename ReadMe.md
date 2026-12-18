@@ -67,6 +67,15 @@ Whether you're managing a large collection of Xbox game backups or verifying the
 
 ## What's New
 
+### v3.3.5 - verified automatic updates
+
+- **In-place automatic updates** - at startup XISO Studio can download the matching release package, verify its SHA-256 checksum against `SHA256SUMS.txt`, install it after closing, and restart automatically.
+- **Every package layout covered** - Windows portable ZIP and Linux portable tar.gz update in place, Windows MSI upgrades through Windows Installer (UAC prompt expected), Linux AppImages are replaced atomically, and macOS app bundles are replaced from the DMG.
+- **Safe and cancellable** - packages download over HTTPS from `github.com`, payloads are safely extracted (no path traversal or links), progress appears in the shared progress area, and Cancel stops the update without closing the app.
+- **Clear fallback** - read-only folders, development builds, missing packages/checksums, or download failures fall back to the release page and stay out of bug reports.
+- **Dependencies** - GitHub Actions workflow actions and Meziantou.Analyzer 3.0.358 updated via Dependabot.
+- **Tests** - 1,810 tests pass, the solution builds with 0 warnings and InspectCode reports 0 findings.
+
 ### v3.3.4 - lossless `.xbe` preservation and reliability fixes
 
 - **`.xbe` files stay byte-identical (issue #5)** - XISOSharp's optional media-enable patch is disabled for conversions, decompression, repair and salvage, so source-vs-output checksum validation no longer fails on Redump images containing the patch pattern.
@@ -293,6 +302,21 @@ Read the full [What's New](WhatsNew.md) or browse the [Release Notes](docs/Relea
     - **macOS**: launch **XISO Studio** from Applications.
 
 The ZIP and tar.gz packages are portable. The Windows MSI, Linux AppImage and macOS DMG add a normal desktop installation experience; all packages are framework-dependent and require the .NET 11.0 Runtime.
+
+### Updating
+XISO Studio checks GitHub for a newer release at startup. When automatic updating is available for
+your installation it offers to download and install the update:
+
+- The matching package for your platform is downloaded over HTTPS from `github.com` and verified
+  against the release's `SHA256SUMS.txt` before anything is replaced.
+- Progress is shown in the shared progress area; **Cancel** stops the update without closing the app.
+- After staging, the app closes, a detached helper waits for the process to exit, replaces the files
+  and relaunches the updated version.
+- Windows portable ZIP, Linux tar.gz, Linux AppImage, macOS app bundle and Windows MSI installations
+  are all supported (Windows Installer may ask for administrator permission).
+- If the installation folder is read-only, the app is a development build, a package or checksum is
+  missing, or a download fails, XISO Studio offers to open the [Releases](https://github.com/purelogiccode/XISOStudio/releases)
+  page for a manual update instead.
 
 ---
 
