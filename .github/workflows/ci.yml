@@ -93,7 +93,7 @@ jobs:
 
       - name: Install JetBrains command-line tools (pinned to the local version)
         run: |
-          dotnet tool install --global JetBrains.ReSharper.GlobalTools --version 2026.2.3.1
+          dotnet tool install --global JetBrains.ReSharper.GlobalTools --version 2026.3.0.2
           "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Append
 
       - name: Run InspectCode

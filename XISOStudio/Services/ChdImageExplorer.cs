@@ -41,20 +41,21 @@ internal sealed class ChdImageExplorer : IImageExplorer
         _imageName = Path.GetFileName(chdPath);
 
         // Parsing is limited to Xbox DVD images: reject CD/GD-ROM/hard-disk/unknown CHDs at
-        // open time instead of failing later in ListChildren/CopyOut.
-        var classifyError = Chd.Classify(chdPath, out var classification);
-        if (classifyError != ChdError.Chderrnone || !string.Equals(classification, "dvd", StringComparison.Ordinal))
+        // open time instead of failing later in ListChildren/CopyOut. Open with read/write
+        // sharing so a writer holding the CHD does not block browsing.
+        var error = ChdSupport.OpenShared(chdPath, CancellationToken.None, out var chd);
+        if (error != ChdError.Chderrnone || chd is null)
         {
-            var reason = classifyError != ChdError.Chderrnone
-                ? classifyError.GetMessage()
-                : classification ?? "unknown media type";
+            var reason = error.GetMessage();
             throw new InvalidDataException($"CHD image is not an Xbox DVD image ({reason}): {chdPath}");
         }
 
-        var error = ChdFile.Open(chdPath, out var chd);
-        if (error != ChdError.Chderrnone || chd is null)
+        var classification = ChdSupport.Classify(chd);
+        if (!string.Equals(classification, "dvd", StringComparison.Ordinal))
         {
-            throw new InvalidDataException($"Not a valid CHD image ({error.GetMessage()}): {chdPath}");
+            chd.Dispose();
+            var reason = classification ?? "unknown media type";
+            throw new InvalidDataException($"CHD image is not an Xbox DVD image ({reason}): {chdPath}");
         }
 
         // Browsing and extraction walk hunks in order. The defaults retain a single hunk, so
@@ -240,12 +241,16 @@ internal sealed class ChdImageExplorer : IImageExplorer
 
             if (_chd.RequiresParent) details.Add(new ImageMetadataDetail("Parent", "Required"));
 
-            if (Chd.ReadHeader(_imagePath, out var header) == ChdError.Chderrnone && header is not null)
+            using (var headerStream = new FileStream(_imagePath, FileMode.Open, FileAccess.Read,
+                       FileShare.ReadWrite, 64 * 1024, FileOptions.RandomAccess))
             {
-                details.Add(new ImageMetadataDetail("Codecs", FormatCodecs(header.Compression)));
+                if (Chd.ReadHeader(headerStream, out var header) == ChdError.Chderrnone && header is not null)
+                {
+                    details.Add(new ImageMetadataDetail("Codecs", FormatCodecs(header.Compression)));
+                }
             }
 
-            if (_chd.Sha1 is { Length: > 0 } sha1)
+            if (_chd.Sha1 is { Length: > 0 } sha1 && sha1.Any(static value => value != 0))
             {
                 details.Add(new ImageMetadataDetail("SHA-1", Convert.ToHexStringLower(sha1)));
             }

@@ -12,6 +12,7 @@
 
 | Version | Date | Summary |
 |:---|:---|:---|
+| [3.3.6](#336) | December 2026 | Configurable extract-xiso-compatible `.xbe` media-enable patch (on by default) across all output formats, exact `$SystemUpdate` filtering, STFS-to-CHD support, shared-read image handling, safer archive extraction, and updater hardening/review fixes (1,835 tests passing) |
 | [3.3.5](#335) | December 2026 | Automatic updates: downloads the matching package, verifies SHA-256 against `SHA256SUMS.txt`, installs in place after exit and restarts on Windows (ZIP/MSI), Linux (AppImage/tar.gz) and macOS (DMG), with progress, cancel and release-page fallback (1,811 tests passing) |
 | [3.3.4](#334) | December 2026 | Reliability and review patch: `.xbe` media-enable patching is disabled so conversions stay byte-identical (issue #5); locked images stay browsable; split/GOD/cloud workflows, recovery actions, explorer state, packaging and bug reporting are hardened (1,764 tests passing) |
 | [3.3.3](#333) | December 2026 | Reliability patch: valid 7z archives with LZMA2 dictionaries larger than SharpCompress supports now extract through the bundled 7-Zip CLI, and Unix `EFBIG` destination limits are recognized as environmental with actionable guidance (1,732 tests passing) |
@@ -36,6 +37,59 @@
 | [2.6.0](https://github.com/purelogiccode/XISOStudio/releases/tag/release_2.6.0) | June 2026 | 7-Zip CLI fallback, multilingual network errors, disk-space handling |
 
 ---
+
+## 3.3.6
+
+*December 2026*
+
+**Configurable XBE media-enable patch and deep-review fixes.** The extract-xiso-compatible
+`.xbe` media-enable patch is now configurable from the Convert tab and enabled by default,
+and a deep review hardened conversion validation, archive extraction, updater safety and
+share-aware image handling.
+
+### Highlights
+
+- **Configurable `.xbe` media-enable patch (default on)** - **Apply XBE media-enable
+  patch** is checked by default. Only `.xbe` files containing the exact 8-byte
+  media-check pattern (`E8 CA FD FF FF 85 C0 7D`) are changed, with the final byte of
+  each matching occurrence rewritten from `7D` to `EB`; `.xex` files, non-matching files
+  and already-patched files are untouched. Uncheck the option for byte-identical output.
+  The patch applies to XISO, ZAR, CSO, CCI and CHD conversion; decompression, repair and
+  salvage never rewrite `.xbe` files. Conversion validation explicitly accepts only the
+  exact deterministic patch while the option is enabled.
+- **Consistent `$SystemUpdate` and ZAR handling** - skipping removes only folders named
+  exactly `$SystemUpdate` at any depth, preserving folders such as `$SystemUpdateBackup`;
+  ZAR uses the same filter semantics whether or not the media patch is enabled. STFS
+  packages can be converted to CHD through a temporary optimized XISO.
+- **Share-aware image handling** - valid ISO/CISO/CCI/ZAR/CHD/STFS images held open by a
+  writer can still be decompressed, hashed, tested, explored and converted. CHD files
+  use shared streams and classification through the open instance; decompression uses
+  shared XisoImageSource streams and a shared ZAR reader.
+- **Archive safety and reporting** - unsafe archive entry names (traversal, invalid
+  characters, reserved devices, trailing dots/spaces, alternate-data-stream colons) are
+  skipped with Information-level messages; encrypted/malformed SharpCompress exceptions
+  are classified as input conditions; archive-info scans honor cancellation and reject
+  overflowing sizes; 7-Zip fallback resolves full paths and clears partial output;
+  cloud hydration distinguishes locked/missing files from provider failures.
+- **Updater hardening** - manifests carry the staged payload SHA-256 and the helper
+  re-verifies file payloads before applying; MSI upgrades check exit codes and use a
+  timeout; portable updates roll back overwritten files on failure; cancellation/launch
+  failures clean staged files; AppImage symlinks resolve to the real target and root
+  paths keep their separator; Program Files installations stay MSI-managed even when
+  writable; startup update checks guard against running batches and window close; the
+  helper uses its own log file.
+- **Diagnostics and I/O accuracy** - bug-report sink honors the reported-externally marker
+  value, OS version fallback uses RuntimeInformation.OSDescription, locked-file and
+  long-path deletion failures stay at Information, filesystem classifiers flatten
+  aggregate/inner exception chains, Unix mount points are used for free-space/FAT32
+  checks, FileMover compares mount points with platform casing rules, and CHD V1/V2
+  all-zero SHA-1 values are not displayed as real digests.
+- **Dependencies** - XISOSharp 2.2.1 (media-patch validation support) and
+  Meziantou.Analyzer 3.0.359.
+
+### Tests
+
+- **1,835 tests passing**, InspectCode reports 0 findings, solution builds with 0 warnings.
 
 ## 3.3.5
 

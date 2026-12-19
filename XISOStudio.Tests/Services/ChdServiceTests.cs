@@ -4,6 +4,7 @@ using CHDSharp.Models;
 using XISOStudio.Interfaces;
 using XISOStudio.Models;
 using XISOStudio.Services;
+using XISOStudio.Tests.Fixtures;
 using Moq;
 using Serilog.Events;
 using XISOSharp;
@@ -279,6 +280,26 @@ public sealed class ChdServiceTests : IDisposable
         }
 
         Assert.Equal(CreatePatchedXbe(), await File.ReadAllBytesAsync(extractedPath));
+    }
+
+    [Fact]
+    public async Task StfsPackageConvertsToChd()
+    {
+        var packagePath = Path.Combine(_tempRoot, "xbla-chd");
+        SyntheticStfsPackage.Create(packagePath,
+        [
+            new SyntheticStfsFile("default.xex", [1, 2, 3]),
+            new SyntheticStfsFile("data/payload.bin", new byte[4096])
+        ], xblig: true);
+        var service = CreateService();
+        var outputFolder = Path.Combine(_tempRoot, "out");
+
+        var status = await service.ConvertIsoToChdAsync(packagePath, outputFolder, "xbla.chd", false, false,
+            new CollectingProgress(), CancellationToken.None);
+
+        Assert.Equal(FileProcessingStatus.Converted, status);
+        AssertValidDvdChd(Path.Combine(outputFolder, "xbla.chd"));
+        Assert.DoesNotContain(_logger.Events, e => e.Level >= LogEventLevel.Warning);
     }
 
     [Fact]

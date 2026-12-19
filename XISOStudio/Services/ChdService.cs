@@ -127,13 +127,14 @@ public class ChdService : IChdService
         try
         {
             var sourceForChd = inputFile;
+            var isStfsPackage = StfsSharp.StfsPackage.IsStfsPackage(inputFile);
 
-            // CHD holds the optimized game partition, so non-optimized (Redump) inputs are
-            // first rewritten through the existing XISO pipeline into a temporary file.
-            // Already-optimized inputs are rewritten too when $SystemUpdate must be stripped
-            // or the XBE media-enable patch must be applied (CHD encoding has no filter or
-            // patch step of its own).
-            if (!XisoReader.IsOptimizedImage(inputFile) || skipSystemUpdate || applyMediaPatch)
+            // CHD holds the optimized game partition, so non-optimized (Redump) inputs and
+            // STFS packages are first rewritten through the existing XISO pipeline into a
+            // temporary file. Already-optimized inputs are rewritten too when $SystemUpdate
+            // must be stripped or the XBE media-enable patch must be applied (CHD encoding
+            // has no filter or patch step of its own).
+            if (isStfsPackage || !XisoReader.IsOptimizedImage(inputFile) || skipSystemUpdate || applyMediaPatch)
             {
                 tempDir = Path.Combine(Path.GetTempPath(), TempSubfolder, Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(tempDir);

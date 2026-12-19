@@ -92,6 +92,37 @@ public class App : Application
     }
 
     /// <summary>
+    /// Configures a minimal file-only logger for the detached update helper. Using a separate
+    /// log file avoids contention with the still-running application's rolling log file and
+    /// does not spin up the UI or bug-report sinks for a background helper process.
+    /// </summary>
+    public static void ConfigureHelperLogging()
+    {
+        if (_isLoggingConfigured) return;
+
+        _isLoggingConfigured = true;
+
+        var logPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            ApplicationName,
+            "logs",
+            "updater-.txt");
+
+        Log.Logger = new LoggerConfiguration()
+            .MinimumLevel.Debug()
+            .WriteTo.File(
+                logPath,
+                restrictedToMinimumLevel: LogEventLevel.Debug,
+                outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff} [{Level:u3}] {Message:lj}{NewLine}{Exception}",
+                formatProvider: CultureInfo.InvariantCulture,
+                fileSizeLimitBytes: 10 * 1024 * 1024,
+                rollingInterval: RollingInterval.Day,
+                rollOnFileSizeLimit: true,
+                retainedFileCountLimit: 14)
+            .CreateLogger();
+    }
+
+    /// <summary>
     /// Routes Serilog's SelfLog to a dedicated file. The UI and bug-report sinks promise to
     /// record failures there (they cannot write to the logging pipeline without recursing);
     /// without an enabled listener those diagnostics are silently discarded.

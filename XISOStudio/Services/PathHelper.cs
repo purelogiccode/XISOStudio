@@ -29,8 +29,14 @@ public static class PathHelper
 
         try
         {
-            // Handle UNC paths (network shares) which don't have traditional drive letters
-            if (path.StartsWith(@"\\", StringComparison.Ordinal)) return null;
+            // Handle UNC paths (network shares) which don't have traditional drive letters.
+            if (IsUncPath(path)) return null;
+
+            // Extended local paths (\\?\C:\...) have a normal drive letter underneath.
+            if (path.StartsWith(@"\\?\", StringComparison.Ordinal))
+            {
+                path = path[4..];
+            }
 
             var fullPath = Path.GetFullPath(path);
             var pathRoot = Path.GetPathRoot(fullPath);
@@ -50,6 +56,59 @@ public static class PathHelper
     }
 
     /// <summary>
+    /// Resolves the volume or mount point that contains <paramref name="path"/>. On Unix,
+    /// <see cref="Path.GetPathRoot(string)"/> always returns "/", so the longest matching
+    /// drive mount point is used instead; this keeps free-space and cross-volume checks
+    /// accurate for separate mounts (for example /tmp and a mounted USB drive).
+    /// </summary>
+    /// <param name="path">Path whose containing volume or mount point is resolved.</param>
+    /// <returns>The volume root or longest matching mount point, or <c>null</c> when none can be determined.</returns>
+    public static string? GetVolumeRoot(string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return null;
+
+        try
+        {
+            var fullPath = Path.GetFullPath(path);
+            if (OperatingSystem.IsWindows())
+            {
+                return Path.GetPathRoot(fullPath);
+            }
+
+            var bestRoot = Path.GetPathRoot(fullPath);
+            var fullPathWithSeparator = fullPath.EndsWith(Path.DirectorySeparatorChar)
+                ? fullPath
+                : fullPath + Path.DirectorySeparatorChar;
+
+            foreach (var drive in DriveInfo.GetDrives())
+            {
+                var root = drive.RootDirectory.FullName;
+                if (string.IsNullOrEmpty(root)) continue;
+
+                // Ensure the root ends with a separator so "/media/usb" cannot match "/media/usb2".
+                if (!root.EndsWith(Path.DirectorySeparatorChar))
+                {
+                    root += Path.DirectorySeparatorChar;
+                }
+
+                if (fullPathWithSeparator.StartsWith(root, PathComparison) &&
+                    root.Length > (bestRoot?.Length ?? 0))
+                {
+                    bestRoot = root;
+                }
+            }
+
+            return bestRoot;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException
+                                       or UnauthorizedAccessException)
+        {
+            Log.Debug(ex, "Failed to resolve the volume root for path: {Path}", path);
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Determines if the given path is a UNC (Universal Naming Convention) network path.
     /// Examples: \\server\share, \\server\share\folder\file.txt
     /// </summary>
@@ -59,7 +118,21 @@ public static class PathHelper
     {
         if (string.IsNullOrEmpty(path)) return false;
 
-        return path.StartsWith(@"\\", StringComparison.Ordinal);
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("//?/UNC/", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Extended local/volume paths (\\?\C:\...) look like UNC paths but are local.
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) ||
+            path.StartsWith("//?/", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return path.StartsWith(@"\\", StringComparison.Ordinal) ||
+               path.StartsWith("//", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -104,11 +177,14 @@ public static class PathHelper
 
         try
         {
-            // Remove the leading \\
-            var trimmed = path.Substring(2);
+            var normalized = path.Replace('/', '\\').TrimStart('\\');
+            if (normalized.StartsWith(@"?\UNC\", StringComparison.OrdinalIgnoreCase))
+            {
+                normalized = normalized[6..];
+            }
 
             // Split by backslash
-            var parts = trimmed.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+            var parts = normalized.Split('\\', StringSplitOptions.RemoveEmptyEntries);
 
             if (parts.Length >= 2)
             {
@@ -162,11 +238,10 @@ public static class PathHelper
     {
         if (exception == null) return false;
 
-        if (MatchesNetworkPatterns(exception.Message))
-            return true;
-
-        if (exception.InnerException != null && MatchesNetworkPatterns(exception.InnerException.Message))
-            return true;
+        foreach (var current in ImageErrorClassifier.EnumerateExceptionChain(exception))
+        {
+            if (MatchesNetworkPatterns(current.Message)) return true;
+        }
 
         return false;
     }
@@ -238,7 +313,7 @@ public static class PathHelper
     /// <returns><c>true</c> when the exception indicates a full disk; otherwise <c>false</c>.</returns>
     public static bool IsDiskSpaceError(Exception ex)
     {
-        for (Exception? current = ex; current is not null; current = current.InnerException)
+        foreach (var current in ImageErrorClassifier.EnumerateExceptionChain(ex))
         {
             if (current is IOException ioEx)
             {
@@ -291,7 +366,9 @@ public static class PathHelper
     /// <returns><c>true</c> when the destination filesystem's file-size limit was hit; otherwise <c>false</c>.</returns>
     public static bool IsFileTooLargeError(Exception? exception)
     {
-        for (var current = exception; current is not null; current = current.InnerException)
+        if (exception is null) return false;
+
+        foreach (var current in ImageErrorClassifier.EnumerateExceptionChain(exception))
         {
             if (current is IOException ioException)
             {
@@ -340,11 +417,12 @@ public static class PathHelper
     {
         if (exception == null) return false;
 
-        if (HasDeviceIoErrorCode(exception) || MatchesDeviceIoPatterns(exception.Message)) return true;
+        foreach (var current in ImageErrorClassifier.EnumerateExceptionChain(exception))
+        {
+            if (HasDeviceIoErrorCode(current) || MatchesDeviceIoPatterns(current.Message)) return true;
+        }
 
-        return exception.InnerException != null &&
-               (HasDeviceIoErrorCode(exception.InnerException) ||
-                MatchesDeviceIoPatterns(exception.InnerException.Message));
+        return false;
     }
 
     /// <summary>
@@ -397,11 +475,12 @@ public static class PathHelper
     {
         if (exception == null) return false;
 
-        if (HasDeviceNotReadyErrorCode(exception) || MatchesDeviceNotReadyPatterns(exception.Message)) return true;
+        foreach (var current in ImageErrorClassifier.EnumerateExceptionChain(exception))
+        {
+            if (HasDeviceNotReadyErrorCode(current) || MatchesDeviceNotReadyPatterns(current.Message)) return true;
+        }
 
-        return exception.InnerException != null &&
-               (HasDeviceNotReadyErrorCode(exception.InnerException) ||
-                MatchesDeviceNotReadyPatterns(exception.InnerException.Message));
+        return false;
     }
 
     /// <summary>
@@ -459,11 +538,12 @@ public static class PathHelper
     {
         if (exception == null) return false;
 
-        if (HasFileInUseErrorCode(exception) || MatchesFileInUsePatterns(exception.Message)) return true;
+        foreach (var current in ImageErrorClassifier.EnumerateExceptionChain(exception))
+        {
+            if (HasFileInUseErrorCode(current) || MatchesFileInUsePatterns(current.Message)) return true;
+        }
 
-        return exception.InnerException != null &&
-               (HasFileInUseErrorCode(exception.InnerException) ||
-                MatchesFileInUsePatterns(exception.InnerException.Message));
+        return false;
     }
 
     /// <summary>
@@ -474,6 +554,10 @@ public static class PathHelper
     /// <returns><c>true</c> when the exception carries a file-locked error code; otherwise <c>false</c>.</returns>
     private static bool HasFileInUseErrorCode(Exception exception)
     {
+        // ERROR_SHARING_VIOLATION/ERROR_LOCK_VIOLATION are Win32 codes. On Unix the low
+        // HResult word can be an errno value (for example EPIPE = 32), so only trust the
+        // code on Windows; Unix conditions are matched by the message patterns instead.
+        if (!OperatingSystem.IsWindows()) return false;
         if (exception is not IOException ioException) return false;
 
         var hResult = ioException.HResult & 0xFFFF;
@@ -666,6 +750,57 @@ public static class PathHelper
     }
 
     /// <summary>
+    /// Returns true when <paramref name="name"/> is a safe single path component: not empty,
+    /// not relative (<c>.</c>/<c>..</c>), free of separators, invalid Windows filename
+    /// characters and control characters, without trailing dots/spaces, and not a reserved
+    /// Windows device name.
+    /// </summary>
+    /// <param name="name">File or directory name to validate.</param>
+    /// <returns><c>true</c> when the name is safe to combine into a destination path.</returns>
+    internal static bool IsSafeFileNameComponent(string? name)
+    {
+        if (string.IsNullOrEmpty(name) || name is "." or "..") return false;
+        if (name.EndsWith('.') || name.EndsWith(' ')) return false;
+
+        foreach (var character in name)
+        {
+            if (char.IsControl(character) ||
+                character is '<' or '>' or ':' or '"' or '/' or '\\' or '|' or '?' or '*')
+            {
+                return false;
+            }
+        }
+
+        return !IsReservedDeviceName(name);
+    }
+
+    /// <summary>
+    /// Checks whether a name stem matches a reserved Windows device name.
+    /// </summary>
+    /// <param name="name">File name to check.</param>
+    /// <returns><c>true</c> when the name is a reserved device name.</returns>
+    private static bool IsReservedDeviceName(string name)
+    {
+        // Win32 strips trailing dots and spaces before resolving a name, so "CON " and
+        // "NUL." still open the device.
+        var trimmed = name.TrimEnd('.', ' ');
+        var dot = trimmed.IndexOf('.');
+        var stem = dot < 0 ? trimmed : trimmed[..dot];
+        if (stem.Equals("CON", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("PRN", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("AUX", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("NUL", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return stem.Length == 4
+               && (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase)
+                   || stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase))
+               && stem[3] is >= '1' and <= '9';
+    }
+
+    /// <summary>
     /// Deletes an existing output file so it can be rewritten, retrying briefly while another
     /// process holds it (antivirus scanner, emulator, Explorer preview). Locked and
     /// environmental failures are logged at Information so they do not generate automatic bug
@@ -706,7 +841,8 @@ public static class PathHelper
             }
             catch (Exception ex) when (IsDiskSpaceError(ex) || IsDeviceIoError(ex) || IsDeviceNotReadyError(ex) ||
                                        IsNetworkError(ex) ||
-                                       ex is UnauthorizedAccessException or DirectoryNotFoundException)
+                                       ex is UnauthorizedAccessException or DirectoryNotFoundException
+                                           or PathTooLongException or NotSupportedException or ArgumentException)
             {
                 logger.Information(ex,
                     "Could not delete the existing output file '{FileName}' due to an environmental error", fileName);

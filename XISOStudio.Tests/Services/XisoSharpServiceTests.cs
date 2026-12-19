@@ -1233,6 +1233,71 @@ public sealed class XisoSharpServiceTests : IDisposable
         Assert.Equal(CreatePatchedXbeWithMediaEnablePattern(), await File.ReadAllBytesAsync(extractedPath));
     }
 
+    private string CreateExactSystemUpdateXiso(string name, bool includeNested)
+    {
+        var sourceDir = Path.Combine(_tempRoot, "source-exact-" + name);
+        Directory.CreateDirectory(sourceDir);
+        File.WriteAllText(Path.Combine(sourceDir, "default.xbe"), "fake xbe content");
+        var updateDir = Directory.CreateDirectory(Path.Combine(sourceDir, "$SystemUpdate")).FullName;
+        File.WriteAllText(Path.Combine(updateDir, "su.bin"), "system update payload");
+        var backupDir = Directory.CreateDirectory(Path.Combine(sourceDir, "$SystemUpdateBackup")).FullName;
+        File.WriteAllText(Path.Combine(backupDir, "keep.bin"), "game data");
+        if (includeNested)
+        {
+            var nestedUpdate = Directory.CreateDirectory(Path.Combine(sourceDir, "media", "$SystemUpdate")).FullName;
+            File.WriteAllText(Path.Combine(nestedUpdate, "nested.bin"), "nested update");
+        }
+
+        var isoPath = Path.Combine(_tempRoot, name + ".iso");
+        using (XisoLibraryScope.Enter())
+        {
+            Assert.Equal(0, XisoWriter.PackFromDirectory(sourceDir, isoPath));
+        }
+
+        return isoPath;
+    }
+
+    [Fact]
+    public async Task SkipSystemUpdateRemovesOnlyExactFolderNameAndPreservesSimilarFolders()
+    {
+        var isoPath = CreateExactSystemUpdateXiso("exact-su", includeNested: true);
+        var service = CreateService();
+        var outputFolder = Path.Combine(_tempRoot, "out-exact-su");
+        var status = await service.ConvertIsoAsync(isoPath, outputFolder, "exact-su.iso", OutputFormat.Xiso,
+            true, true, new CollectingProgress(), CancellationToken.None);
+
+        Assert.Equal(FileProcessingStatus.Converted, status);
+        using var explorer = ImageExplorerFactory.Open(Path.Combine(outputFolder, "exact-su.iso"));
+        Assert.Contains(explorer.ListChildren("/"),
+            static e => string.Equals(e.Name, "$SystemUpdateBackup", StringComparison.Ordinal));
+        Assert.Contains(explorer.ListChildren("/$SystemUpdateBackup"),
+            static e => string.Equals(e.Name, "keep.bin", StringComparison.Ordinal));
+        Assert.DoesNotContain(explorer.ListChildren("/"),
+            static e => string.Equals(e.Name, "$SystemUpdate", StringComparison.Ordinal));
+        Assert.DoesNotContain(explorer.ListChildren("/media"),
+            static e => string.Equals(e.Name, "$SystemUpdate", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ZarSkipSystemUpdateHasSameExactFolderSemanticsWithOrWithoutMediaPatch(bool applyMediaPatch)
+    {
+        var isoPath = CreateExactSystemUpdateXiso("zar-exact-" + applyMediaPatch, includeNested: false);
+        var service = CreateService();
+        var outputFolder = Path.Combine(_tempRoot, "out-zar-exact-" + applyMediaPatch);
+        var status = await service.ConvertIsoAsync(isoPath, outputFolder, "game.zar", OutputFormat.Zar,
+            true, true, new CollectingProgress(), CancellationToken.None, applyMediaPatch);
+
+        Assert.Equal(FileProcessingStatus.Converted, status);
+        var extractDir = Path.Combine(_tempRoot, "extract-zar-exact-" + applyMediaPatch);
+        ZArchiveTool.Extract(Path.Combine(outputFolder, "game.zar"), extractDir);
+        Assert.False(Directory.Exists(Path.Combine(extractDir, "$SystemUpdate")));
+        Assert.True(Directory.Exists(Path.Combine(extractDir, "$SystemUpdateBackup")));
+        Assert.Equal("game data",
+            await File.ReadAllTextAsync(Path.Combine(extractDir, "$SystemUpdateBackup", "keep.bin")));
+    }
+
     [Fact]
     public async Task ZarOutputWithSkipSystemUpdateAndMediaPatchStripsUpdateAndPatchesXbe()
     {

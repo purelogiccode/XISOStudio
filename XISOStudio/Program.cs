@@ -13,18 +13,20 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
-        // Configure logging before Avalonia initializes its platform subsystems so
-        // framework diagnostics emitted during startup are captured as well.
-        App.ConfigureLogging();
-
         // The detached update helper reuses the application executable with this switch; it
-        // must run before Avalonia is initialized so no window or UI thread is created.
+        // must run before Avalonia is initialized so no window or UI thread is created. It
+        // also gets its own log file so it does not contend with the still-running parent.
         if (UpdateApplier.TryGetManifestPath(args, out var manifestPath))
         {
+            App.ConfigureHelperLogging();
             Environment.ExitCode = UpdateApplier.Run(manifestPath);
             Log.CloseAndFlush();
             return;
         }
+
+        // Configure logging before Avalonia initializes its platform subsystems so
+        // framework diagnostics emitted during startup are captured as well.
+        App.ConfigureLogging();
 
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }

@@ -36,7 +36,10 @@ internal static class ArchiveErrorClassifier
     {
         if (exception is null) return false;
 
-        if (exception is ArchiveException or ArchiveOperationException or InvalidFormatException or ZlibException)
+        // All SharpCompress format/read failures derive from SharpCompressException
+        // (including CryptographicException, ExtractionException, ZstdException, XZ errors,
+        // IncompleteArchiveException, MultipartStreamRequiredException, ReaderCancelledException).
+        if (exception is SharpCompressException or InvalidDataException)
         {
             return true;
         }

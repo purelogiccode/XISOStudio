@@ -39,8 +39,9 @@ an environmental condition: it is logged at Information level and does **not** g
 
 By default, **Apply XBE media-enable patch** is enabled on the Convert tab, matching extract-xiso
 behavior for modded/softmod Xbox HDD use. It changes only `.xbe` files containing the exact 8-byte
-media-check pattern (`E8 CA FD FF FF 85 C0 7D`), rewriting the final byte from `7D` to `EB`. Xbox 360
-`.xex` files, `.xbe` files without the pattern, and already-patched files are untouched. Emulators
+media-check pattern (`E8 CA FD FF FF 85 C0 7D`), rewriting the final byte of each matching occurrence
+from `7D` to `EB`. Xbox 360 `.xex` files, `.xbe` files without the pattern, and already-patched files
+are untouched. Emulators
 generally do not need the patch; uncheck the option if you want byte-identical output for strict
 archival or raw checksum comparisons. Decompression, salvage and repair operations never apply the
 patch.
@@ -83,7 +84,7 @@ The conversion needs to replace (or delete) an existing result, but another prog
 - The delete is retried automatically a few times before giving up; if the file is held continuously, the retry cannot succeed.
 - This is an environmental condition: it is logged at Information level and does **not** generate a bug report.
 
-A related case is the source itself disappearing during the batch: if the file, its folder, or its drive is moved or disconnected while **Replace Originals** runs, the failed delete (`FileNotFoundException`/`DirectoryNotFoundException`, device-not-ready or network errors) is logged at Information as well. The converted output is kept and the batch continues; remove the original manually once the drive is back.
+A related case is the source itself disappearing during the batch: if the file, its folder, or its drive is moved or disconnected while **Delete original files after successful conversion** runs, the failed delete (`FileNotFoundException`/`DirectoryNotFoundException`, device-not-ready or network errors) is logged at Information as well. The converted output is kept and the batch continues; remove the original manually once the drive is back.
 
 ### A required image engine component could not be loaded
 
@@ -114,7 +115,7 @@ Files stored in cloud-sync folders may not be physically present on disk (online
 - The application detects this and retries with exponential backoff while the provider hydrates the file.
 - Since **3.3.4**, cloud copies preserve split-set part names (`.1.iso`/`.2.iso`) and GOD/SVOD
   header/data layout, and a stopped cloud provider is detected even when its error is wrapped in an
-  inner exception. **Replace Originals** removes all split parts and GOD fragments, and canceling a
+  inner exception. **Delete original files after successful conversion** removes all split parts and GOD fragments, and canceling a
   batch dismisses any pending cloud retry prompt immediately.
 - For very large batches, right-click the folder in Explorer and choose **Always keep on this device** first.
 
@@ -337,16 +338,16 @@ The file is counted as failed and the batch continues with the next entry.
 All conversion is performed by the [XISOSharp](https://github.com/purelogiccode/XISOSharp) library, with CHD output encoded by [CHDSharp](https://github.com/purelogiccode/CHDSharp). See [Conversion Methods](Conversion-Methods.md) for how it works.
 
 **Does the tool modify my source files?**
-Only when **Delete Originals** (Replace Originals) is enabled — and even then, originals are removed only after the converted file has been produced and verified. Archives are removed only when every entry was extracted and every extracted image was converted; if an entry was skipped or an image was not converted, the archive is kept.
+Only when **Delete original files after successful conversion** is enabled - and even then, originals are removed only after conversion succeeds (and passes output validation when **Check integrity of the output file** is enabled). Archives are removed only when every entry was extracted and every extracted image was converted; if an entry was skipped or an image was not converted, the archive is kept.
 
 **Are Xbox 360 images supported?**
-Xbox and Xbox 360 disc images are supported; conversion repacks the game partition of Redump-style dumps into an optimized XISO. The Explorer also opens Xbox 360 GOD/SVOD containers (header, `.data` folder or parent folder) and single-file XBLA/XBLIG STFS packages, showing title metadata and XDBF artwork. STFS packages are a file table rather than a disc image, so they can be browsed, extracted, hashed and hash-tree validated. The Convert view can also turn them into XISO, CSO, CCI or ZAR (CHD is not supported).
+Xbox and Xbox 360 disc images are supported; conversion repacks the game partition of Redump-style dumps into an optimized XISO. The Explorer also opens Xbox 360 GOD/SVOD containers (header, `.data` folder or parent folder) and single-file XBLA/XBLIG STFS packages, showing title metadata and XDBF artwork. STFS packages are a file table rather than a disc image, so they can be browsed, extracted, hashed and hash-tree validated. The Convert view can also turn them into any supported output format (XISO, ZAR, CSO, CCI or CHD) through a temporary optimized XISO.
 
 **Where are temporary files stored?**
 In the system temp folder, in dedicated subfolders. They are cleaned automatically after each file and at startup (orphaned leftovers from crashes are removed too). The free-space check uses the filesystem that actually hosts the temp folder, and if it lacks space, a writable per-user data folder is tried before other local drives (since **3.1.2**). Startup cleanup only removes app-created work folders (GUID-named children of `XISOStudio_*` folders) that are older than six hours, so unrelated folders and another instance's active work folders are never deleted.
 
 **Does the application run on Linux and macOS?**
-Yes. The UI is built with Avalonia, and all image libraries are pure managed code, so builds are provided for Windows, Linux, and macOS (x64 and ARM64). The disk read/write speed monitor uses Windows performance counters and shows `N/A` on other platforms; the 7-Zip CLI fallback used for complex archives is bundled in every release archive (`7za*.exe`, `7zz_linux_*`, or `7zz_osx`), with a system `7z` on `PATH` as a further fallback.
+Yes. The UI is built with Avalonia, and all image libraries are pure managed code, so builds are provided for Windows x64/ARM64, Linux x64/ARM64, and macOS Apple Silicon (ARM64). The disk read/write speed monitor uses Windows performance counters and shows `N/A` on other platforms; the 7-Zip CLI fallback used for complex archives is bundled in every release archive (`7za*.exe`, `7zz_linux_*`, or `7zz_osx`), with a system `7z` on `PATH` as a further fallback.
 
 **Where is the log file?**
 The app writes a rolling log under the per-user application-data folder — `%LocalAppData%\XISOStudio\logs\log-*.txt` on Windows, `~/.local/share/XISOStudio/logs` or `~/Library/Application Support/XISOStudio/logs` elsewhere (10 MB per file, 14 files retained). It contains the same messages shown in the log pane, with levels and full exception details.

@@ -24,7 +24,7 @@ Supported inputs:
 - **`.zar`** — ZAR archives (ZArchive/zstd); the game tree is read directly from the compressed container. A ZAR tree has no disc geometry, so the title panel reports metadata as unavailable and the preview is disabled.
 - **`.chd`** — CHD v5 images; the Xbox filesystem is read from the on-demand decompressed view. Parsing is limited to Xbox DVD images — CD/GD-ROM/hard-disk CHDs are rejected with a clear error.
 - **GOD/SVOD** — Xbox 360 Games-on-Demand containers (a content-hash header beside a `<header>.data` directory). The fragment mapping is handled by `XisoImageSource`/StfsSharp, and the XDVDFS game partition is browsed without extraction.
-- **XBLA/XBLIG STFS packages** — extensionless single-file packages (a `CON `/`LIVE`/`PIRS` signature) containing a small hash-tree filesystem. StfsSharp reads the file table, title metadata and XDBF artwork; the tree can be browsed, extracted and hashed. STFS packages are not sector images, but the Convert view turns them into XISO, CSO, CCI or ZAR (CHD is not supported).
+- **XBLA/XBLIG STFS packages** — extensionless single-file packages (a `CON `/`LIVE`/`PIRS` signature) containing a small hash-tree filesystem. StfsSharp reads the file table, title metadata and XDBF artwork; the tree can be browsed, extracted and hashed. STFS packages are not sector images, but the Convert view turns them into XISO, ZAR, CSO, CCI or CHD through a temporary optimized XISO.
 
 ## Browsing
 

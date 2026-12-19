@@ -6,6 +6,7 @@ using XISOSharp;
 using XISOSharp.Models;
 using XISOStudio.Interfaces;
 using XISOStudio.Models;
+using ZArchiveSharp;
 
 namespace XISOStudio.Services;
 
@@ -131,7 +132,21 @@ public sealed class ImageConversionService : IImageConversionService
             return null;
         }
 
-        if (!XisoImageSource.TryDetect(inputFile, out var sourceInfo) || sourceInfo is null)
+        XisoImageSourceInfo? sourceInfo;
+        try
+        {
+            sourceInfo = XisoImageSource.TryDetect(inputFile, FileShare.ReadWrite, out var detected)
+                ? detected
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException
+                                       or ArgumentException)
+        {
+            _logger.Debug(ex, "Could not inspect the source size for '{InputFile}'", inputFile);
+            return null;
+        }
+
+        if (sourceInfo is null)
         {
             return null;
         }
@@ -141,12 +156,13 @@ public sealed class ImageConversionService : IImageConversionService
             var fullPath = Path.GetFullPath(outputPath);
             if (PathHelper.IsUncPath(fullPath)) return null;
 
-            var root = Path.GetPathRoot(fullPath);
+            var root = PathHelper.GetVolumeRoot(fullPath);
             if (string.IsNullOrEmpty(root)) return null;
 
             var drive = new DriveInfo(root);
             if (drive.IsReady &&
-                drive.DriveFormat.Equals("FAT32", StringComparison.OrdinalIgnoreCase) &&
+                (drive.DriveFormat.Equals("FAT32", StringComparison.OrdinalIgnoreCase) ||
+                 drive.DriveFormat.Equals("vfat", StringComparison.OrdinalIgnoreCase)) &&
                 sourceInfo.Length > (4L * 1024 * 1024 * 1024) - 1)
             {
                 return $"The output drive '{drive.Name}' uses FAT32, which cannot store files larger than 4 GB. " +
@@ -190,64 +206,35 @@ public sealed class ImageConversionService : IImageConversionService
             {
                 progress.Report(new BatchOperationProgress { StatusText = "Unpacking ZAR to ISO..." });
                 using var libraryScope = XisoLibraryScope.Enter();
-                var zarResult = XisoZarchive.ConvertZarToIso(inputFile, outputPath, overwrite: true,
-                    CreateProgressAdapter(progress), token);
-                if (zarResult != 0)
+                if (!ConvertZarToIsoShared(inputFile, outputPath, fileName, progress, token))
                 {
-                    _logger.Information("XISOSharp could not unpack '{FileName}' to ISO (result code {ResultCode}).",
-                        fileName, zarResult);
                     DeletePartialOutput(outputPath);
                     return FileProcessingStatus.Failed;
                 }
             }
             else
             {
-                var source = XisoImageSource.TryDetect(inputFile, out var info) ? info : null;
+                var source = XisoImageSource.TryDetect(inputFile, FileShare.ReadWrite, out var info) ? info : null;
                 if (source is null)
                 {
                     throw new InvalidDataException($"Not a supported Xbox image: {inputFile}");
                 }
 
-                switch (source.Format)
+                progress.Report(new BatchOperationProgress
                 {
-                    case XisoImageFormat.Ciso:
-                    case XisoImageFormat.SplitCiso:
-                        progress.Report(new BatchOperationProgress { StatusText = "Decompressing CSO to ISO..." });
-                        var csoResult = CisoReader.DecompressToIso(inputFile, outputPath,
-                            CreateProgressAdapter(progress), token);
-                        if (csoResult != 0)
-                        {
-                            _logger.Information(
-                                "XISOSharp could not decompress '{FileName}' to ISO (result code {ResultCode}).",
-                                fileName, csoResult);
-                            DeletePartialOutput(outputPath);
-                            return FileProcessingStatus.Failed;
-                        }
+                    StatusText = source.Format switch
+                    {
+                        XisoImageFormat.Ciso or XisoImageFormat.SplitCiso => "Decompressing CSO to ISO...",
+                        XisoImageFormat.Cci or XisoImageFormat.SplitCci => "Decompressing CCI to ISO...",
+                        _ => "Copying image to ISO..."
+                    }
+                });
 
-                        break;
-
-                    case XisoImageFormat.Cci:
-                    case XisoImageFormat.SplitCci:
-                        progress.Report(new BatchOperationProgress { StatusText = "Decompressing CCI to ISO..." });
-                        var cciResult = XisoCci.DecompressToIso(inputFile, outputPath, overwrite: true,
-                            CreateProgressAdapter(progress), token);
-                        if (cciResult != 0)
-                        {
-                            _logger.Information(
-                                "XISOSharp could not decompress '{FileName}' to ISO (result code {ResultCode}).",
-                                fileName, cciResult);
-                            DeletePartialOutput(outputPath);
-                            return FileProcessingStatus.Failed;
-                        }
-
-                        break;
-
-                    default:
-                        // Plain/split ISO and GOD/SVOD: copy the decompressed logical image.
-                        progress.Report(new BatchOperationProgress { StatusText = "Copying image to ISO..." });
-                        CopyStreamToIso(inputFile, outputPath, progress, token);
-                        break;
-                }
+                // XisoImageSource covers plain/split ISO, CISO, CCI and GOD/SVOD through
+                // one shared read-only decompressed stream, so a writer holding the source
+                // does not make decompression fail.
+                using var sourceStream = XisoImageSource.OpenRead(inputFile, FileShare.ReadWrite);
+                CopyStreamToIso(sourceStream, outputPath, progress, token);
             }
 
             if (!File.Exists(outputPath))
@@ -355,6 +342,23 @@ public sealed class ImageConversionService : IImageConversionService
                 fileName);
             return FileProcessingStatus.InvalidInput;
         }
+        catch (Exception ex) when (PathHelper.IsFileInUseError(ex))
+        {
+            DeletePartialOutput(outputPath);
+            _logger.Information(ex,
+                "Could not decompress '{FileName}' because the file is in use by another process. " +
+                "Close any program that has the image open and try again.", fileName);
+            return FileProcessingStatus.Failed;
+        }
+        catch (Exception ex) when (ex is IOException or PathTooLongException or NotSupportedException
+                                       or ArgumentException)
+        {
+            DeletePartialOutput(outputPath);
+            _logger.Information(ex,
+                "Could not decompress '{FileName}' due to a host file-system condition: {Reason}",
+                fileName, ex.Message);
+            return FileProcessingStatus.Failed;
+        }
         catch (Exception ex)
         {
             DeletePartialOutput(outputPath);
@@ -364,16 +368,143 @@ public sealed class ImageConversionService : IImageConversionService
     }
 
     /// <summary>
+    /// Unpacks a ZAR archive (opened with write sharing) into a temporary tree and packs it as
+    /// an optimized XISO, mirroring <c>XisoZarchive.ConvertZarToIso</c> without the library's
+    /// default non-shared file open. The scope disables media-enable patching for decompression.
+    /// </summary>
+    /// <param name="inputFile">Path of the ZAR archive.</param>
+    /// <param name="outputPath">Full path of the ISO to produce.</param>
+    /// <param name="fileName">Display name used in log messages.</param>
+    /// <param name="progress">Receives progress updates.</param>
+    /// <param name="token">Token that cancels the operation.</param>
+    /// <returns><c>true</c> when the ISO was produced; otherwise <c>false</c>.</returns>
+    private bool ConvertZarToIsoShared(string inputFile, string outputPath, string fileName,
+        IProgress<BatchOperationProgress> progress, CancellationToken token)
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"xiso_zar_{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            using (var reader = ZArchiveReader.TryOpen(inputFile, ZarImageExplorer.CreateReaderOptions(),
+                       out var failure))
+            {
+                if (reader is null)
+                {
+                    throw new InvalidDataException($"Not a valid ZArchive ({failure}): {inputFile}");
+                }
+
+                ExtractZarNode(reader, ZArchiveReader.RootNode, tempDir, token, 0);
+            }
+
+            var packResult = XisoWriter.PackFromDirectory(tempDir, outputPath, excludePatterns: null,
+                progressCallback: null, token, CreateProgressAdapter(progress));
+            if (packResult != 0 || !File.Exists(outputPath))
+            {
+                _logger.Information("XISOSharp could not pack '{FileName}' from ZAR to ISO (result code {ResultCode}).",
+                    fileName, packResult);
+                return false;
+            }
+
+            return true;
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+            }
+            catch (Exception ex)
+            {
+                _logger.Debug(ex, "Could not delete temporary ZAR extraction folder '{TempDir}'", tempDir);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Recursively copies a ZAR directory tree into a temporary folder, skipping unsafe names
+    /// and bounding recursion depth like the library extractor.
+    /// </summary>
+    /// <param name="reader">Open ZAR reader.</param>
+    /// <param name="node">Node handle to extract.</param>
+    /// <param name="destinationDirectory">Destination directory on disk.</param>
+    /// <param name="token">Token that cancels extraction.</param>
+    /// <param name="depth">Current recursion depth.</param>
+    private static void ExtractZarNode(ZArchiveReader reader, uint node, string destinationDirectory,
+        CancellationToken token,
+        // ReSharper disable once ParameterOnlyUsedForPreconditionCheck.Local
+        int depth)
+    {
+        if (depth > 64)
+        {
+            throw new InvalidDataException($"ZArchive directory depth exceeds 64 at '{destinationDirectory}'.");
+        }
+
+        var count = reader.GetDirEntryCount(node);
+        for (uint i = 0; i < count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!reader.TryGetDirEntry(node, i, out var childNode, out var entry))
+            {
+                throw new InvalidDataException($"Invalid ZArchive directory entry in '{destinationDirectory}'.");
+            }
+
+            if (!PathHelper.IsSafeFileNameComponent(entry.Name))
+            {
+                continue;
+            }
+
+            var childPath = Path.Combine(destinationDirectory, entry.Name);
+            if (entry.IsDirectory)
+            {
+                Directory.CreateDirectory(childPath);
+                ExtractZarNode(reader, childNode, childPath, token, depth + 1);
+                continue;
+            }
+
+            if (entry.Size > long.MaxValue)
+            {
+                throw new InvalidDataException($"ZArchive entry '{entry.Name}' is too large to extract.");
+            }
+
+            using var source = reader.OpenRead(childNode);
+            using var destination = new FileStream(childPath, FileMode.Create, FileAccess.Write, FileShare.None,
+                1 << 20, FileOptions.SequentialScan);
+            CopyStreamToFile(source, destination, token);
+        }
+    }
+
+    /// <summary>Copies a decompressed file stream to a destination directory/file stream.</summary>
+    /// <param name="source">Source stream.</param>
+    /// <param name="destination">Destination stream.</param>
+    /// <param name="token">Token that cancels the copy.</param>
+    private static void CopyStreamToFile(Stream source, Stream destination, CancellationToken token)
+    {
+        var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
+        try
+        {
+            int read;
+            while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                token.ThrowIfCancellationRequested();
+                destination.Write(buffer, 0, read);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>
     /// Copies a decompressed logical image stream to the destination ISO, reporting 1% steps.
     /// </summary>
-    /// <param name="inputFile">Path of the source image or container.</param>
+    /// <param name="source">Decompressed logical image stream.</param>
     /// <param name="outputPath">Full path of the ISO to produce.</param>
     /// <param name="progress">Receives progress updates.</param>
     /// <param name="token">Token that cancels the copy.</param>
-    private static void CopyStreamToIso(string inputFile, string outputPath,
+    private static void CopyStreamToIso(Stream source, string outputPath,
         IProgress<BatchOperationProgress> progress, CancellationToken token)
     {
-        using var source = XisoImageSource.OpenRead(inputFile);
         using var destination = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None,
             CopyBufferSize, FileOptions.SequentialScan);
 
@@ -416,21 +547,20 @@ public sealed class ImageConversionService : IImageConversionService
     private static void CopyChdToIso(string inputFile, string outputPath,
         IProgress<BatchOperationProgress> progress, CancellationToken token)
     {
-        // Only Xbox DVD images are supported, matching the explorer and integrity test.
-        var classifyError = Chd.Classify(inputFile, out var classification);
-        if (classifyError != ChdError.Chderrnone ||
-            !string.Equals(classification, "dvd", StringComparison.Ordinal))
-        {
-            var reason = classifyError != ChdError.Chderrnone
-                ? classifyError.GetMessage()
-                : classification ?? "unknown media type";
-            throw new InvalidDataException($"CHD image is not an Xbox DVD image ({reason}): {inputFile}");
-        }
-
-        var openError = ChdFile.Open(inputFile, out var chd, token);
+        // Only Xbox DVD images are supported, matching the explorer and integrity test. Open
+        // the CHD with read/write sharing so a writer holding it does not block decompression.
+        var openError = ChdSupport.OpenShared(inputFile, token, out var chd);
         if (openError != ChdError.Chderrnone || chd is null)
         {
             throw new InvalidDataException($"Not a valid CHD image ({openError.GetMessage()}): {inputFile}");
+        }
+
+        var classification = ChdSupport.Classify(chd);
+        if (!string.Equals(classification, "dvd", StringComparison.Ordinal))
+        {
+            chd.Dispose();
+            var reason = classification ?? "unknown media type";
+            throw new InvalidDataException($"CHD image is not an Xbox DVD image ({reason}): {inputFile}");
         }
 
         chd.ConfigureCache(HunkCacheSize);

@@ -183,7 +183,9 @@ public class BugReportService : IBugReportService
 
         // Some Unix distributions report 0.0.0.0; fall back to the full OS description so
         // the report still carries a useful platform version.
-        return version == new Version(0, 0, 0, 0) ? Environment.OSVersion.ToString() : version.ToString();
+        return version == new Version(0, 0, 0, 0)
+            ? RuntimeInformation.OSDescription
+            : version.ToString();
     }
 
     /// <summary>

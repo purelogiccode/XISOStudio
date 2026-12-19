@@ -161,19 +161,42 @@ public sealed class ConversionValidationServiceTests : IDisposable
             Assert.Equal(0, XisoWriter.PackFromDirectory(outputDirectory, output));
         }
 
-        using (XisoLibraryScope.Enter(mediaEnable: true))
+        // Validation uses the explicit option, not an ambient XISOSharp scope setting.
+        using (XisoLibraryScope.Enter(mediaEnable: false))
         {
-            var accepted = _service.ValidateConversion(source, output, verifyChecksums: true);
+            var accepted = _service.ValidateConversion(source, output, verifyChecksums: true,
+                allowMediaPatch: true);
             Assert.True(accepted.Passed);
             Assert.Empty(accepted.Issues);
         }
 
-        using (XisoLibraryScope.Enter(mediaEnable: false))
+        var rejected = _service.ValidateConversion(source, output, verifyChecksums: true);
+        Assert.False(rejected.Passed);
+        Assert.Contains(rejected.Issues, static issue => issue.Type == ValidationIssueType.ChecksumMismatch);
+    }
+
+    [Fact]
+    public void SimilarSystemUpdateFolderNameIsNotIgnoredWhenRequested()
+    {
+        var sourceDirectory = Path.Combine(_tempRoot, "similar-su-source");
+        Directory.CreateDirectory(sourceDirectory);
+        File.WriteAllText(Path.Combine(sourceDirectory, "default.xbe"), "fake xbe content");
+        var backupDirectory = Directory.CreateDirectory(
+            Path.Combine(sourceDirectory, "$SystemUpdateBackup")).FullName;
+        File.WriteAllText(Path.Combine(backupDirectory, "keep.bin"), "keep");
+        var source = Path.Combine(_tempRoot, "similar-su.iso");
+        Assert.Equal(0, XisoWriter.PackFromDirectory(sourceDirectory, source));
+
+        var output = PackFrom("similar-su-output", static directory =>
         {
-            var rejected = _service.ValidateConversion(source, output, verifyChecksums: true);
-            Assert.False(rejected.Passed);
-            Assert.Contains(rejected.Issues, static issue => issue.Type == ValidationIssueType.ChecksumMismatch);
-        }
+            File.WriteAllText(Path.Combine(directory, "default.xbe"), "fake xbe content");
+        });
+
+        var filtered = _service.ValidateConversion(source, output, verifyChecksums: false,
+            ignoreSystemUpdate: true);
+        Assert.False(filtered.Passed);
+        Assert.Contains(filtered.Issues, static issue =>
+            issue.Path.Contains("$SystemUpdateBackup", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

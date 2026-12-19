@@ -23,6 +23,9 @@ public sealed class UpdateService : IUpdateService
     private const long ProgressReportIntervalBytes = 1_048_576;
     private const long MaxChecksumFileBytes = 1_048_576;
 
+    /// <summary>How long a network send or read may stall without making progress.</summary>
+    private static readonly TimeSpan NetworkIdleTimeout = TimeSpan.FromSeconds(60);
+
     private static readonly JsonSerializerOptions ManifestJsonOptions = new()
     {
         WriteIndented = true
@@ -86,9 +89,22 @@ public sealed class UpdateService : IUpdateService
             throw new UpdateException(reason ?? "Automatic updates are not available for this installation.");
         }
 
-        var prepared = await PrepareUpdateAsync(plan, progress, cancellationToken).ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
-        StartInstaller(prepared);
+        PreparedUpdate? prepared = null;
+        try
+        {
+            prepared = await PrepareUpdateAsync(plan, progress, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            StartInstaller(prepared);
+        }
+        catch
+        {
+            if (prepared is not null)
+            {
+                CleanupFailedPreparation(prepared.UpdateDirectory, prepared.StagedAppImagePath);
+            }
+
+            throw;
+        }
     }
 
     /// <summary>
@@ -194,6 +210,7 @@ public sealed class UpdateService : IUpdateService
                 ParentProcessId = _environment.ParentProcessId,
                 Version = plan.Version,
                 PayloadPath = payloadPath,
+                PayloadSha256 = expectedHash,
                 TargetPath = plan.TargetPath,
                 ExecutablePath = plan.ExecutablePath,
                 UpdateDirectory = workDirectory
@@ -212,7 +229,7 @@ public sealed class UpdateService : IUpdateService
             progress?.Report(new UpdateProgress($"Update {plan.Version} is ready to install.",
                 plan.PackageAsset.Size, plan.PackageAsset.Size > 0 ? plan.PackageAsset.Size : null));
 
-            return new PreparedUpdate(plan.Version, manifestPath, helperPath);
+            return new PreparedUpdate(plan.Version, manifestPath, helperPath, workDirectory, appImageNewPath);
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -363,7 +380,10 @@ public sealed class UpdateService : IUpdateService
         GitHubReleaseAsset checksumsAsset, out string? reason)
     {
         var executablePath = Path.Combine(_environment.AppDirectory, "XISOStudio.exe");
-        if (_environment.IsAppDirectoryWritable)
+        // A per-machine Program Files installation stays MSI-managed even when the current
+        // process has an elevated token (which makes the folder probe succeed); replacing it
+        // with the portable ZIP payload would bypass Windows Installer's registration.
+        if (_environment.IsAppDirectoryWritable && !IsUnderProgramFiles(_environment.AppDirectory))
         {
             var assetName = $"XISOStudio-{version}-{rid}.zip";
             var asset = FindTrustedAsset(update.Assets, assetName);
@@ -485,6 +505,54 @@ public sealed class UpdateService : IUpdateService
             _environment.MacAppBundlePath, _environment.MacAppBundlePath);
     }
 
+    /// <summary>
+    /// Returns true when the application folder lies under a per-machine Program Files folder.
+    /// </summary>
+    /// <param name="path">Application directory to inspect.</param>
+    /// <returns><c>true</c> when the path is inside Program Files or Program Files (x86).</returns>
+    private static bool IsUnderProgramFiles(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+
+        var comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        string fullPath;
+        try
+        {
+            fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
+        {
+            return false;
+        }
+
+        foreach (var folder in new[]
+                 {
+                     Environment.SpecialFolder.ProgramFiles,
+                     Environment.SpecialFolder.ProgramFilesX86
+                 })
+        {
+            var root = Environment.GetFolderPath(folder);
+            if (string.IsNullOrWhiteSpace(root)) continue;
+
+            string fullRoot;
+            try
+            {
+                fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
+            {
+                continue;
+            }
+
+            if (fullPath.Equals(fullRoot, comparison)) return true;
+            if (fullPath.StartsWith(fullRoot + Path.DirectorySeparatorChar, comparison)) return true;
+        }
+
+        return false;
+    }
+
     /// <summary>Returns <c>null</c> with an unsupported reason.</summary>
     /// <param name="reason">Receives the reason.</param>
     /// <param name="message">Reason text.</param>
@@ -554,13 +622,32 @@ public sealed class UpdateService : IUpdateService
             throw new UpdateException("The release checksum file is unexpectedly large.");
         }
 
-        var content = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
-        if (content.Length > MaxChecksumFileBytes)
+        // Bound the amount of data buffered even when the server omits or lies about
+        // Content-Length, rather than reading an arbitrarily large body into memory first.
+        await using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
+        using var content = new MemoryStream();
+        var buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
+        try
         {
-            throw new UpdateException("The release checksum file is unexpectedly large.");
+            while (true)
+            {
+                var read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), timeoutCts.Token)
+                    .ConfigureAwait(false);
+                if (read == 0) break;
+                if (content.Length + read > MaxChecksumFileBytes)
+                {
+                    throw new UpdateException("The release checksum file is unexpectedly large.");
+                }
+
+                content.Write(buffer, 0, read);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
 
-        return content;
+        return Encoding.UTF8.GetString(content.GetBuffer(), 0, checked((int)content.Length));
     }
 
     /// <summary>Downloads the update package while hashing it and reporting progress.</summary>
@@ -574,75 +661,87 @@ public sealed class UpdateService : IUpdateService
         string version, IProgress<UpdateProgress>? progress, CancellationToken cancellationToken)
     {
         using var request = CreateDownloadRequest(asset);
-        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
-            cancellationToken).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-
-        var expectedSize = asset.Size > 0 ? asset.Size : (long?)null;
-        var contentLength = response.Content.Headers.ContentLength;
-        if (expectedSize is > 0 && contentLength is > 0 && contentLength != expectedSize)
-        {
-            throw new UpdateException("The update download size does not match the release metadata.");
-        }
-
-        var totalBytes = contentLength ?? expectedSize;
-        await using var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        await using var output = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write,
-            FileShare.None, DownloadBufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
-
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(DownloadBufferSize);
-        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        long totalRead = 0;
-        var lastPercent = -1;
-        long lastReportedBytes = 0;
-
+        using var ioTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         try
         {
-            while (true)
+            ioTimeout.CancelAfter(NetworkIdleTimeout);
+            using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
+                ioTimeout.Token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+
+            var expectedSize = asset.Size > 0 ? asset.Size : (long?)null;
+            var contentLength = response.Content.Headers.ContentLength;
+            if (expectedSize is > 0 && contentLength is > 0 && contentLength != expectedSize)
             {
-                var read = await input.ReadAsync(buffer.AsMemory(0, DownloadBufferSize), cancellationToken)
-                    .ConfigureAwait(false);
-                if (read == 0) break;
+                throw new UpdateException("The update download size does not match the release metadata.");
+            }
 
-                await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                hasher.AppendData(buffer, 0, read);
-                totalRead += read;
-                if (expectedSize is > 0 && totalRead > expectedSize.Value)
-                {
-                    throw new UpdateException("The update download is larger than the release metadata reports.");
-                }
+            var totalBytes = contentLength ?? expectedSize;
+            await using var input = await response.Content.ReadAsStreamAsync(ioTimeout.Token).ConfigureAwait(false);
+            await using var output = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, DownloadBufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
 
-                var percent = totalBytes is > 0
-                    ? (int)Math.Clamp(totalRead * 100 / totalBytes.Value, 0, 100)
-                    : -1;
-                if (totalRead - lastReportedBytes >= ProgressReportIntervalBytes || percent != lastPercent)
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(DownloadBufferSize);
+            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            long totalRead = 0;
+            var lastPercent = -1;
+            long lastReportedBytes = 0;
+
+            try
+            {
+                while (true)
                 {
-                    lastPercent = percent;
-                    lastReportedBytes = totalRead;
-                    var status = percent >= 0
-                        ? $"Downloading XISO Studio {version}... {percent}%"
-                        : $"Downloading XISO Studio {version}... {Formatter.FormatBytes(totalRead)}";
-                    progress?.Report(new UpdateProgress(status, totalRead, totalBytes));
+                    // Reset the idle timeout before every read so a slow but progressing
+                    // download is allowed to finish while a stalled connection times out.
+                    ioTimeout.CancelAfter(NetworkIdleTimeout);
+                    var read = await input.ReadAsync(buffer.AsMemory(0, DownloadBufferSize), ioTimeout.Token)
+                        .ConfigureAwait(false);
+                    if (read == 0) break;
+
+                    await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                    hasher.AppendData(buffer, 0, read);
+                    totalRead += read;
+                    if (expectedSize is > 0 && totalRead > expectedSize.Value)
+                    {
+                        throw new UpdateException("The update download is larger than the release metadata reports.");
+                    }
+
+                    var percent = totalBytes is > 0
+                        ? (int)Math.Clamp(totalRead * 100 / totalBytes.Value, 0, 100)
+                        : -1;
+                    if (totalRead - lastReportedBytes >= ProgressReportIntervalBytes || percent != lastPercent)
+                    {
+                        lastPercent = percent;
+                        lastReportedBytes = totalRead;
+                        var status = percent >= 0
+                            ? $"Downloading XISO Studio {version}... {percent}%"
+                            : $"Downloading XISO Studio {version}... {Formatter.FormatBytes(totalRead)}";
+                        progress?.Report(new UpdateProgress(status, totalRead, totalBytes));
+                    }
                 }
             }
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
-        }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
 
-        var actualHash = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
-        if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new UpdateException("The downloaded update failed SHA-256 verification and was discarded.");
-        }
+            var actualHash = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
+            if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new UpdateException("The downloaded update failed SHA-256 verification and was discarded.");
+            }
 
-        if (expectedSize is > 0 && totalRead != expectedSize.Value)
-        {
-            throw new UpdateException("The downloaded update is incomplete. Please try again.");
-        }
+            if (expectedSize is > 0 && totalRead != expectedSize.Value)
+            {
+                throw new UpdateException("The downloaded update is incomplete. Please try again.");
+            }
 
-        progress?.Report(new UpdateProgress($"Downloading XISO Studio {version}... 100%", totalRead, totalBytes));
+            progress?.Report(new UpdateProgress($"Downloading XISO Studio {version}... 100%", totalRead, totalBytes));
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new UpdateException("The update download timed out. Please check your connection and try again.", ex);
+        }
     }
 
     /// <summary>Builds an HTTPS GET request with the standard application User-Agent header.</summary>

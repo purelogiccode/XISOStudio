@@ -55,11 +55,11 @@ CSharp_XISOStudio.sln
 │       ├── SynchronousProgress.cs       In-order IProgress adapter for library progress callbacks
 │       ├── StatsService.cs              Anonymous usage statistics client
 │       ├── UpdateChecker.cs             GitHub release update checks and asset metadata
-       UpdateService.cs             Downloads, verifies (SHA-256) and stages automatic updates
-       UpdateApplier.cs             Detached --apply-update helper that replaces files and relaunches
-       UpdateEnvironment.cs         Platform/architecture/installation-layout detection for updates
-       UpdatePackageExtractor.cs    Safe ZIP and tar.gz payload extraction
-       UpdateManifest.cs            Serialized instructions passed to the update helper
+│       ├── UpdateService.cs             Downloads, verifies (SHA-256) and stages automatic updates
+│       ├── UpdateApplier.cs             Detached --apply-update helper that replaces files and relaunches
+│       ├── UpdateEnvironment.cs         Platform/architecture/installation-layout detection for updates
+│       ├── UpdatePackageExtractor.cs    Safe ZIP and tar.gz payload extraction
+│       ├── UpdateManifest.cs            Serialized instructions passed to the update helper
 │       └── ...                          Formatting, path helpers, etc.
 └── XISOStudio.Tests/         xUnit + Moq test suite
 ```
@@ -78,7 +78,7 @@ The bundled 7-Zip CLI fallback (`7za.exe`/`7za_arm64.exe` on Windows, `7zz_linux
 | `IXisoSharpService` | Singleton | XISO/ZAR/CSO/CCI conversion via the XISOSharp library |
 | `IChdService` | Singleton | CHD conversion via the CHDSharp library (rewrites non-optimized inputs through `IXisoSharpService`, then encodes and verifies) |
 | `IImageConversionService` | Singleton | CSO/CCI/ZAR/CHD/GOD decompression back to plain ISO (Decompress view) |
-| `IConversionValidationService` | Singleton | Compares each converted output with its source (paths, sizes, per-file SHA-256; ignores a deliberate `$SystemUpdate` removal and accepts the exact deterministic `.xbe` media-enable patch while the active `XisoLibraryScope` enables it) |
+| `IConversionValidationService` | Singleton | Compares each converted output with its source (paths, sizes, per-file SHA-256; ignores a deliberate `$SystemUpdate` removal and accepts the exact deterministic `.xbe` media-enable patch only when explicitly enabled for that validation) |
 | `IImageHashService` | Singleton | Whole-image CRC-32/MD5/SHA-1/SHA-256/SHA3-256, xdvdfs tree hash and per-file sidecars (ISO/ZAR/STFS tree hashes) |
 | `IXisoRecoveryService` | Singleton | In-place `XisoReader.Repair` (always with `.old` backup) and `XisoReader.Salvage` |
 | `IXisoSplitService` | Singleton | `XisoReader.SplitXiso` / `JoinSplitXiso` with a post-join audit |
@@ -125,12 +125,15 @@ header check and - when output integrity is enabled - a full `Chd.CheckFile` dee
 `XisoLibraryScope` applies the selected `$SystemUpdate` filter and `.xbe` media-enable setting
 around XISOSharp calls, so writes and validation see the same configuration. XISOSharp 2.2.1's
 `XisoValidator` accepts only the exact deterministic media-enable patch while that setting is on
-and requires byte-identical `.xbe` checksums when it is off. Already-optimized inputs are skipped
-for XISO output unless `$SystemUpdate` removal or the media-enable patch requires a rewrite. When
-the patch is enabled, CSO/CCI/CHD rewrite already-optimized sources and ZAR prepares a patched
-temporary optimized XISO so streaming/direct packing cannot silently skip the patch; `$SystemUpdate`
-removal is likewise honored before every packed format. With output integrity enabled, non-CHD
-formats are additionally compared with their source by `IConversionValidationService` (paths,
+and requires byte-identical `.xbe` checksums when it is off; validation passes the option explicitly
+rather than relying on ambient library state. Already-optimized inputs are skipped for XISO output
+unless `$SystemUpdate` removal or the media-enable patch is enabled (the UI enables patching by
+default, so already-optimized images are rewritten while it is checked). When the patch is enabled,
+CSO/CCI/CHD rewrite already-optimized sources and ZAR prepares a patched temporary optimized XISO so
+streaming/direct packing cannot silently skip the patch. `$SystemUpdate` removal deletes folders named
+exactly `$SystemUpdate` at any depth and is honored consistently before every packed format,
+preserving similarly named folders such as `$SystemUpdateBackup`. With output integrity enabled,
+non-CHD formats are additionally compared with their source by `IConversionValidationService` (paths,
 sizes and per-file SHA-256).
 
 ## Decompression Pipeline
@@ -209,8 +212,10 @@ At startup `MainWindow.CheckForUpdatesAsync` calls `IUpdateChecker.CheckForUpdat
 running assembly version. When newer, `IUpdateService.CanAutoUpdate` selects the package for the
 running OS/architecture and installation layout:
 
-- Windows writable folder -> portable `.zip`; otherwise `.msi`
-- Linux started from an AppImage (`APPIMAGE`) -> `.AppImage`; otherwise portable `.tar.gz`
+- Windows writable non-Program-Files folder -> portable `.zip`; otherwise `.msi` (Program Files
+  installations stay MSI-managed even when the process can write there)
+- Linux started from an AppImage (`APPIMAGE`) -> `.AppImage` (symlinks are resolved to their target);
+  otherwise portable `.tar.gz`
 - macOS app bundle -> `.dmg`
 
 If automatic updating is unavailable (unsupported platform/architecture, non-single-file development
@@ -225,11 +230,13 @@ release page. Otherwise, after confirmation, `DownloadAndLaunchInstallerAsync`:
 4. copies the running single-file executable into the update folder as the detached helper and starts
    it with `--apply-update <manifest>`.
 
-`Program.Main` intercepts `--apply-update`, runs `UpdateApplier` before initializing Avalonia, waits
-for the old process to exit, then applies the plan (copying files atomically, replacing the AppImage,
-running `msiexec /passive` with elevation, or mounting the DMG with `hdiutil`/`ditto`) and relaunches
-the new version. `UpdateException` and environment failures are logged at Information and fall back to
-a manual release-page download; no update failure generates a bug report.
+`Program.Main` intercepts `--apply-update`, configures a separate helper log file, runs `UpdateApplier`
+before initializing Avalonia, waits for the old process to exit, re-verifies the staged file payload
+hash recorded in the manifest, then applies the plan (transactional file replacement with rollback,
+replacing the AppImage, running `msiexec /passive` with elevation and timeout/exit checks, or mounting
+the DMG with `hdiutil`/`ditto`) and relaunches the new version. Expected update failures (cancellation,
+download/timeout, UAC cancellation, permissions, missing files) are logged at Information and fall back
+to a manual release-page download; unexpected defects are logged at Error.
 
 ## Models
 
@@ -250,7 +257,7 @@ a manual release-page download; no update failure generates a bug report.
 ## Testing
 
 The `XISOStudio.Tests` project (xUnit, Moq) covers models, services, and helper utilities with
-**1,824 tests**:
+**1,835 tests**:
 
 ```bash
 dotnet test CSharp_XISOStudio.sln

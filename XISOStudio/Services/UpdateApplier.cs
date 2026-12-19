@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Serilog;
 
@@ -15,6 +16,9 @@ internal static class UpdateApplier
     internal const string UpdateArgument = "--apply-update";
 
     private const int ParentExitTimeoutMilliseconds = 120_000;
+
+    /// <summary>Maximum time to wait for a silent Windows Installer upgrade to finish.</summary>
+    private const int MsiTimeoutMilliseconds = 10 * 60 * 1000;
 
     private static readonly JsonSerializerOptions ManifestJsonOptions = new()
     {
@@ -48,9 +52,10 @@ internal static class UpdateApplier
     /// <returns><c>0</c> when the update was applied and the new application launched; otherwise non-zero.</returns>
     internal static int Run(string manifestPath)
     {
+        UpdateManifest? manifest = null;
         try
         {
-            var manifest = LoadManifest(manifestPath);
+            manifest = LoadManifest(manifestPath);
             if (manifest.ParentProcessId > 0 &&
                 !WaitForProcessExit(manifest.ParentProcessId, ParentExitTimeoutMilliseconds))
             {
@@ -59,11 +64,13 @@ internal static class UpdateApplier
             }
 
             Apply(manifest, static startInfo => Process.Start(startInfo));
+            TryCleanupUpdateDirectory(manifest.UpdateDirectory, manifestPath);
             return 0;
         }
         catch (Exception ex) when (IsExpectedHelperError(ex))
         {
             Log.Information(ex, "Automatic update helper could not apply the update.");
+            if (manifest is not null) TryRelaunchAfterFailure(manifest);
             return 1;
         }
         catch (Exception ex)
@@ -114,6 +121,9 @@ internal static class UpdateApplier
         ArgumentNullException.ThrowIfNull(manifest);
         ArgumentNullException.ThrowIfNull(startProcess);
 
+        ValidateManifestPaths(manifest);
+        VerifyFilePayloadHash(manifest);
+
         switch (manifest.Kind)
         {
             case UpdatePackageKind.WindowsPortableZip:
@@ -136,6 +146,90 @@ internal static class UpdateApplier
 
             default:
                 throw new InvalidDataException($"Unsupported update package kind: {manifest.Kind}.");
+        }
+    }
+
+    /// <summary>
+    /// Validates that the manifest's target and executable paths are consistent for the selected
+    /// package layout, so a damaged or tampered manifest cannot target unrelated paths.
+    /// </summary>
+    /// <param name="manifest">Manifest to validate.</param>
+    /// <exception cref="InvalidDataException">The paths are inconsistent with the package kind.</exception>
+    private static void ValidateManifestPaths(UpdateManifest manifest)
+    {
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        var target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(manifest.TargetPath));
+        var executable = Path.TrimEndingDirectorySeparator(Path.GetFullPath(manifest.ExecutablePath));
+
+        switch (manifest.Kind)
+        {
+            case UpdatePackageKind.WindowsPortableZip:
+            case UpdatePackageKind.LinuxTarGz:
+                if (!executable.StartsWith(target + Path.DirectorySeparatorChar, comparison))
+                {
+                    throw new InvalidDataException(
+                        "The update manifest executable path is outside the application folder.");
+                }
+
+                break;
+
+            case UpdatePackageKind.LinuxAppImage:
+            case UpdatePackageKind.MacOsDmg:
+                if (!string.Equals(target, executable, comparison))
+                {
+                    throw new InvalidDataException(
+                        "The update manifest executable path does not match the update target.");
+                }
+
+                break;
+
+            case UpdatePackageKind.WindowsMsi:
+                if (Path.GetFileName(executable).Length == 0)
+                {
+                    throw new InvalidDataException("The update manifest executable path is invalid.");
+                }
+
+                break;
+
+            default:
+                throw new InvalidDataException($"Unsupported update package kind: {manifest.Kind}.");
+        }
+    }
+
+    /// <summary>
+    /// Re-verifies the SHA-256 of a downloaded file payload immediately before it is applied.
+    /// Extracted directory payloads are verified when they are staged by the parent process.
+    /// </summary>
+    /// <param name="manifest">Manifest whose file payload is verified.</param>
+    /// <exception cref="InvalidDataException">The payload hash is missing or does not match.</exception>
+    private static void VerifyFilePayloadHash(UpdateManifest manifest)
+    {
+        if (manifest.Kind is not (UpdatePackageKind.WindowsMsi or UpdatePackageKind.LinuxAppImage
+            or UpdatePackageKind.MacOsDmg))
+        {
+            return;
+        }
+
+        if (!File.Exists(manifest.PayloadPath))
+        {
+            throw new FileNotFoundException("The update payload was not found.", manifest.PayloadPath);
+        }
+
+        if (string.IsNullOrWhiteSpace(manifest.PayloadSha256) ||
+            manifest.PayloadSha256.Length != 64 ||
+            !manifest.PayloadSha256.All(static c => char.IsAsciiHexDigit(c)))
+        {
+            throw new InvalidDataException("The update manifest does not contain a valid payload checksum.");
+        }
+
+        using var stream = new FileStream(manifest.PayloadPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var actualHash = Convert.ToHexStringLower(SHA256.HashData(stream));
+        if (!string.Equals(actualHash, manifest.PayloadSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException(
+                "The staged update payload failed SHA-256 verification and was not applied.");
         }
     }
 
@@ -184,31 +278,93 @@ internal static class UpdateApplier
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
 
-        foreach (var sourceDirectory in Directory.EnumerateDirectories(payloadDirectory, "*",
-                     SearchOption.AllDirectories))
-        {
-            var relative = Path.GetRelativePath(payloadDirectory, sourceDirectory);
-            var destination = EnsureInsideRoot(targetRoot, Path.Combine(targetRoot, relative), comparison);
-            Directory.CreateDirectory(destination);
-        }
+        var backupDirectory = Path.Combine(Path.GetTempPath(),
+            $"XISOStudioUpdateBackup-{Guid.NewGuid():N}");
+        var backedUpFiles = new List<(string OriginalPath, string BackupPath)>();
+        var createdFiles = new List<string>();
 
-        foreach (var sourceFile in Directory.EnumerateFiles(payloadDirectory, "*", SearchOption.AllDirectories))
+        try
         {
-            var relative = Path.GetRelativePath(payloadDirectory, sourceFile);
-            var destination = EnsureInsideRoot(targetRoot, Path.Combine(targetRoot, relative), comparison);
-            var parent = Path.GetDirectoryName(destination);
-            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-            CopyFileReplacing(sourceFile, destination);
-        }
+            Directory.CreateDirectory(backupDirectory);
 
-        if (!OperatingSystem.IsWindows())
-        {
-            if (File.Exists(executablePath)) MakeExecutable(executablePath);
-            foreach (var helper in Directory.EnumerateFiles(targetDirectory, "7zz_*",
-                         SearchOption.TopDirectoryOnly))
+            foreach (var sourceDirectory in Directory.EnumerateDirectories(payloadDirectory, "*",
+                         SearchOption.AllDirectories))
             {
-                MakeExecutable(helper);
+                var relative = Path.GetRelativePath(payloadDirectory, sourceDirectory);
+                var destination = EnsureInsideRoot(targetRoot, Path.Combine(targetRoot, relative), comparison);
+                Directory.CreateDirectory(destination);
             }
+
+            foreach (var sourceFile in Directory.EnumerateFiles(payloadDirectory, "*", SearchOption.AllDirectories))
+            {
+                var relative = Path.GetRelativePath(payloadDirectory, sourceFile);
+                var destination = EnsureInsideRoot(targetRoot, Path.Combine(targetRoot, relative), comparison);
+                var parent = Path.GetDirectoryName(destination);
+                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+
+                if (File.Exists(destination))
+                {
+                    var backupPath = Path.Combine(backupDirectory, relative);
+                    var backupParent = Path.GetDirectoryName(backupPath);
+                    if (!string.IsNullOrEmpty(backupParent)) Directory.CreateDirectory(backupParent);
+                    File.Copy(destination, backupPath, overwrite: true);
+                    backedUpFiles.Add((destination, backupPath));
+                }
+                else
+                {
+                    createdFiles.Add(destination);
+                }
+
+                CopyFileReplacing(sourceFile, destination);
+            }
+
+            if (!OperatingSystem.IsWindows())
+            {
+                if (File.Exists(executablePath)) MakeExecutable(executablePath);
+                foreach (var helper in Directory.EnumerateFiles(targetDirectory, "7zz_*",
+                             SearchOption.TopDirectoryOnly))
+                {
+                    MakeExecutable(helper);
+                }
+            }
+        }
+        catch
+        {
+            // Restore every file that had already been overwritten and remove files that did
+            // not exist before, so a partial copy never leaves a mixed-version installation.
+            for (var i = createdFiles.Count - 1; i >= 0; i--)
+            {
+                try
+                {
+                    if (File.Exists(createdFiles[i])) File.Delete(createdFiles[i]);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Log.Debug(ex, "Could not remove partially copied file '{Path}' during rollback.",
+                        createdFiles[i]);
+                }
+            }
+
+            for (var i = backedUpFiles.Count - 1; i >= 0; i--)
+            {
+                try
+                {
+                    var parent = Path.GetDirectoryName(backedUpFiles[i].OriginalPath);
+                    if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                    File.Copy(backedUpFiles[i].BackupPath, backedUpFiles[i].OriginalPath, overwrite: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Log.Information(ex, "Could not restore '{Path}' during update rollback.",
+                        backedUpFiles[i].OriginalPath);
+                }
+            }
+
+            throw;
+        }
+        finally
+        {
+            TryDeleteDirectory(backupDirectory);
         }
     }
 
@@ -285,6 +441,11 @@ internal static class UpdateApplier
             throw new FileNotFoundException("The downloaded MSI package was not found.", manifest.PayloadPath);
         }
 
+        if (manifest.PayloadPath.IndexOfAny(['"', '\r', '\n']) >= 0)
+        {
+            throw new InvalidDataException("The MSI path contains characters that are not valid.");
+        }
+
         var startInfo = new ProcessStartInfo
         {
             FileName = "msiexec.exe",
@@ -294,29 +455,55 @@ internal static class UpdateApplier
         };
 
         var installed = false;
+        var exitCode = -1;
+        var timedOut = false;
         try
         {
             using var process = startProcess(startInfo);
             if (process is not null)
             {
-                process.WaitForExit();
-                installed = process.ExitCode is 0 or 3010 or 1641;
+                timedOut = !process.WaitForExit(MsiTimeoutMilliseconds);
+                if (timedOut)
+                {
+                    try
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or Win32Exception
+                                                   or NotSupportedException)
+                    {
+                        // The installer already exited or cannot be killed; report the timeout below.
+                    }
+                }
+                else
+                {
+                    exitCode = process.ExitCode;
+                    installed = exitCode is 0 or 3010 or 1641;
+                }
             }
         }
         catch (Win32Exception ex)
         {
-            // UAC cancellation or a missing installer is environmental: relaunch the old app.
+            // UAC cancellation or a missing installer is environmental.
             Log.Information(ex, "Windows Installer could not be started.");
         }
 
-        if (File.Exists(manifest.ExecutablePath))
+        if (!installed)
         {
-            LaunchExecutable(manifest.ExecutablePath, startProcess);
+            var reason = timedOut
+                ? "Windows Installer timed out"
+                : $"Windows Installer failed with exit code {exitCode}";
+            Log.Information("{Reason}.", reason);
+            throw new InvalidOperationException($"{reason}; the update was not applied.");
         }
-        else if (!installed)
+
+        if (!File.Exists(manifest.ExecutablePath))
         {
-            throw new InvalidOperationException("The update installer did not complete and no application was found.");
+            throw new FileNotFoundException("The updated application executable was not found.",
+                manifest.ExecutablePath);
         }
+
+        LaunchExecutable(manifest.ExecutablePath, startProcess);
     }
 
     /// <summary>Replaces the running AppImage atomically and relaunches it.</summary>
@@ -403,7 +590,11 @@ internal static class UpdateApplier
                 if (copy.ExitCode != 0)
                 {
                     TryDeleteDirectory(target);
-                    if (movedOldApplication && Directory.Exists(backup)) Directory.Move(backup, target);
+                    if (movedOldApplication && Directory.Exists(backup))
+                    {
+                        RestoreMovedApplication(backup, target);
+                    }
+
                     throw new InvalidOperationException(
                         $"Could not install the updated app bundle: {copy.StandardError.Trim()}");
                 }
@@ -412,9 +603,9 @@ internal static class UpdateApplier
             }
             catch
             {
-                if (movedOldApplication && !Directory.Exists(target) && Directory.Exists(backup))
+                if (movedOldApplication && Directory.Exists(backup))
                 {
-                    Directory.Move(backup, target);
+                    RestoreMovedApplication(backup, target);
                 }
 
                 throw;
@@ -435,6 +626,27 @@ internal static class UpdateApplier
         }
 
         LaunchMacApp(manifest.ExecutablePath, startProcess);
+    }
+
+    /// <summary>
+    /// Restores the previous application bundle after a failed replacement, deleting any
+    /// partially installed copy first.
+    /// </summary>
+    /// <param name="backup">Backup bundle path.</param>
+    /// <param name="target">Target bundle path.</param>
+    private static void RestoreMovedApplication(string backup, string target)
+    {
+        try
+        {
+            if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
+            Directory.Move(backup, target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Information(ex,
+                "Could not restore the previous application bundle from '{Backup}' to '{Target}'.",
+                backup, target);
+        }
     }
 
     /// <summary>Launches the updated executable directly.</summary>
@@ -476,6 +688,116 @@ internal static class UpdateApplier
         startInfo.ArgumentList.Add("-na");
         startInfo.ArgumentList.Add(appBundlePath);
         using var process = startProcess(startInfo);
+        if (process is not null && process.WaitForExit(15_000) && process.ExitCode != 0)
+        {
+            throw new InvalidOperationException(
+                $"LaunchServices could not open the updated application (exit code {process.ExitCode}).");
+        }
+    }
+
+    /// <summary>
+    /// Best-effort cleanup of the staging directory after a successful update. On Windows the
+    /// running helper executable cannot be deleted, so the directory is left for the next
+    /// startup/update cleanup pass.
+    /// </summary>
+    /// <param name="updateDirectory">Staging directory recorded in the manifest.</param>
+    /// <param name="manifestPath">Path of the manifest used to start the helper.</param>
+    private static void TryCleanupUpdateDirectory(string updateDirectory, string manifestPath)
+    {
+        if (string.IsNullOrWhiteSpace(updateDirectory)) return;
+
+        try
+        {
+            var directory = Path.GetFullPath(updateDirectory);
+            var manifestDirectory = Path.GetDirectoryName(Path.GetFullPath(manifestPath));
+            if (string.IsNullOrEmpty(manifestDirectory) ||
+                !string.Equals(directory, manifestDirectory, PathHelper.PathComparison))
+            {
+                return;
+            }
+
+            if (!Directory.Exists(directory)) return;
+
+            var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            var currentProcessPath = Environment.ProcessPath;
+
+            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+                         .OrderByDescending(static path => path.Length))
+            {
+                if (currentProcessPath is not null &&
+                    string.Equals(Path.GetFullPath(file), Path.GetFullPath(currentProcessPath), comparison))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    File.Delete(file);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Log.Debug(ex, "Could not delete update staging file '{Path}'.", file);
+                }
+            }
+
+            if (!OperatingSystem.IsWindows())
+            {
+                TryDeleteDirectory(directory);
+                return;
+            }
+
+            foreach (var subdirectory in Directory.EnumerateDirectories(directory, "*", SearchOption.AllDirectories)
+                         .OrderByDescending(static path => path.Length))
+            {
+                try
+                {
+                    if (!Directory.EnumerateFileSystemEntries(subdirectory).Any())
+                    {
+                        Directory.Delete(subdirectory);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Log.Debug(ex, "Could not delete update staging folder '{Path}'.", subdirectory);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Log.Debug(ex, "Could not clean up the update staging directory '{Directory}'.", updateDirectory);
+        }
+    }
+
+    /// <summary>
+    /// Tries to relaunch the previously installed application after a failed update so the user
+    /// is not left with the application closed.
+    /// </summary>
+    /// <param name="manifest">Manifest of the update that failed.</param>
+    private static void TryRelaunchAfterFailure(UpdateManifest manifest)
+    {
+        try
+        {
+            if (manifest.Kind == UpdatePackageKind.MacOsDmg)
+            {
+                if (Directory.Exists(manifest.ExecutablePath))
+                {
+                    LaunchMacApp(manifest.ExecutablePath, static startInfo => Process.Start(startInfo));
+                }
+
+                return;
+            }
+
+            if (File.Exists(manifest.ExecutablePath))
+            {
+                LaunchExecutable(manifest.ExecutablePath, static startInfo => Process.Start(startInfo));
+            }
+        }
+        catch (Exception ex) when (IsExpectedHelperError(ex))
+        {
+            Log.Information(ex, "Could not relaunch the application after a failed update.");
+        }
     }
 
     /// <summary>Runs a system command and captures its exit code and output.</summary>

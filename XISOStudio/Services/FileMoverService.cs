@@ -149,13 +149,10 @@ public class FileMoverService : IFileMover
     }
 
     /// <summary>
-    /// Resolves the volume or mount point that contains <paramref name="path"/>. On Unix,
-    /// <see cref="Path.GetPathRoot(string)"/> always returns "/", so the longest matching
-    /// drive mount point is used instead; this keeps the free-space guard active for moves
-    /// between mount points (for example /tmp to a mounted USB drive).
+    /// Resolves the volume or mount point that contains <paramref name="path"/>.
     /// </summary>
     /// <param name="path">Path whose containing volume or mount point is resolved.</param>
-    /// <returns>The volume root or longest matching mount point, or <c>null</c> when none can be determined.</returns>
+    /// <returns>The volume root or longest matching mount point.</returns>
     private static string? GetVolumeRoot(string path)
     {
         var fullPath = Path.GetFullPath(path);
@@ -174,14 +171,12 @@ public class FileMoverService : IFileMover
             var root = drive.RootDirectory.FullName;
             if (string.IsNullOrEmpty(root)) continue;
 
-            // Ensure the root ends with a separator so "/media/usb" cannot match
-            // "/media/usb2".
             if (!root.EndsWith(Path.DirectorySeparatorChar))
             {
                 root += Path.DirectorySeparatorChar;
             }
 
-            if (fullPathWithSeparator.StartsWith(root, StringComparison.Ordinal) &&
+            if (fullPathWithSeparator.StartsWith(root, PathHelper.PathComparison) &&
                 root.Length > (bestRoot?.Length ?? 0))
             {
                 bestRoot = root;

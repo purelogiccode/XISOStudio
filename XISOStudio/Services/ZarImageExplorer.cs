@@ -203,48 +203,13 @@ internal sealed class ZarImageExplorer : IImageExplorer
     }
 
     /// <summary>
-    /// True when an archive entry name is a single, plain filesystem component:
-    /// no separators or alternate-data-stream colon, not relative (".", ".."), not
-    /// rooted, and not a reserved Windows device name.
+    /// True when an archive entry name is a safe single destination path component.
     /// </summary>
     /// <param name="name">Archive entry name to validate.</param>
     /// <returns><c>true</c> when the name is safe to use as a single destination path component; otherwise <c>false</c>.</returns>
     private static bool IsSafeEntryName(string name)
     {
-        if (name.Length == 0 || name is "." or ".."
-                             || name.Contains('/') || name.Contains('\\') || name.Contains(':')
-                             || Path.IsPathRooted(name))
-        {
-            return false;
-        }
-
-        return !IsReservedDeviceName(name);
-    }
-
-    /// <summary>
-    /// Checks whether a name stem matches a reserved Windows device name.
-    /// </summary>
-    /// <param name="name">Entry name to check.</param>
-    /// <returns><c>true</c> when the name is a reserved device name; otherwise <c>false</c>.</returns>
-    private static bool IsReservedDeviceName(string name)
-    {
-        // Win32 strips trailing dots and spaces before resolving a name, so "CON " and
-        // "NUL." still open the device.
-        var trimmed = name.TrimEnd('.', ' ');
-        var dot = trimmed.IndexOf('.');
-        var stem = dot < 0 ? trimmed : trimmed[..dot];
-        if (stem.Equals("CON", StringComparison.OrdinalIgnoreCase)
-            || stem.Equals("PRN", StringComparison.OrdinalIgnoreCase)
-            || stem.Equals("AUX", StringComparison.OrdinalIgnoreCase)
-            || stem.Equals("NUL", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return stem.Length == 4
-               && (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase)
-                   || stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase))
-               && stem[3] is >= '1' and <= '9';
+        return PathHelper.IsSafeFileNameComponent(name) && !Path.IsPathRooted(name);
     }
 
     /// <inheritdoc/>

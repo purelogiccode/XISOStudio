@@ -21,10 +21,27 @@ internal static class HostIoErrorDescriber
     public static string? TryDescribe(Exception exception, string operation, string? path = null)
     {
         ArgumentNullException.ThrowIfNull(exception);
-        if (!IsHostIoFailure(exception)) return null;
+        var hostException = FindHostIoFailure(exception);
+        if (hostException is null) return null;
 
-        var message = HostIoDiagnostics.Describe(exception, operation, path);
+        var message = HostIoDiagnostics.Describe(hostException, operation, path);
         return string.IsNullOrWhiteSpace(message) ? null : message;
+    }
+
+    /// <summary>
+    /// Finds a host filesystem exception in the wrapper chain, or returns <c>null</c> when the
+    /// failure is a library/image-format error.
+    /// </summary>
+    /// <param name="exception">Caught exception.</param>
+    /// <returns>The host I/O exception, or <c>null</c>.</returns>
+    private static Exception? FindHostIoFailure(Exception exception)
+    {
+        foreach (var current in ImageErrorClassifier.EnumerateExceptionChain(exception))
+        {
+            if (IsHostIoFailure(current)) return current;
+        }
+
+        return null;
     }
 
     /// <summary>

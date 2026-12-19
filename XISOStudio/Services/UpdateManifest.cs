@@ -20,6 +20,12 @@ internal sealed class UpdateManifest
     /// </summary>
     public string PayloadPath { get; init; } = string.Empty;
 
+    /// <summary>
+    /// Gets or sets the expected lowercase SHA-256 of a file-based payload (MSI, AppImage and
+    /// DMG) so the helper can re-verify it immediately before applying the update.
+    /// </summary>
+    public string PayloadSha256 { get; init; } = string.Empty;
+
     /// <summary>Gets or sets the path replaced by the update.</summary>
     public string TargetPath { get; init; } = string.Empty;
 

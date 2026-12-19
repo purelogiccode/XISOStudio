@@ -12,7 +12,7 @@ The main window is organized into four views, selectable from the navigation but
 
 | View | Purpose |
 |:---|:---|
-| **Convert** | Batch-convert ISOs, archives containing ISOs and XBLA/XBLIG STFS packages into trimmed XISO, ZAR, CSO or CCI files, or ISOs into CHD |
+| **Convert** | Batch-convert ISOs, archives containing ISOs and XBLA/XBLIG STFS packages into trimmed XISO, ZAR, CSO, CCI or CHD files |
 | **Test Integrity** | Validate ISO, XISO, IMG, CSO, CCI, ZAR, Xbox CHD images and XBLA/XBLIG STFS packages, and repair or salvage failures |
 | **Decompress** | Turn CSO, CCI, ZAR, CHD or GOD/SVOD images back into plain ISO files |
 | **Explorer** | Browse the contents of an Xbox ISO, XISO, IMG, CSO, CCI, ZAR, CHD, GOD/SVOD container or XBLA/XBLIG STFS package without extracting it, with metadata, container details, checksums, extract-all, and split/join tools |
@@ -58,8 +58,8 @@ the per-user application-data folder (`XISOStudio/updates`); stale ones are remo
 
 ### 1. Select Folders
 
-- **Input folder** — the folder containing your source files. Supported inputs: `.iso`, `.xiso`, `.img` (Redump full-disc images or optimized XISO files), `.zip`, `.7z`, `.rar`.
-- **Output folder** — the folder where converted `.iso` (XISO) files are written.
+- **Input folder** - the folder containing your source files. Supported inputs: `.iso`, `.xiso`, `.img` (Redump full-disc images or optimized XISO files), `.zip`, `.7z`, `.rar`, and extensionless XBLA/XBLIG STFS packages.
+- **Output folder** - the folder where the converted files are written (`.iso`, `.zar`, `.cso`, `.cci` or `.chd`, depending on the selected Output Format).
 
 > The system temporary folder (or a subfolder of it) cannot be selected as an input or output folder. The application refuses it deliberately to avoid recursive processing and cleanup conflicts.
 
@@ -77,7 +77,7 @@ Once an input folder is chosen, the **Select Files to Convert** list is filled w
 
 All conversion is performed in-process by the **[XISOSharp](https://github.com/purelogiccode/XISOSharp)** library, with **[CHDSharp](https://github.com/purelogiccode/CHDSharp)** handling CHD encoding — there is no external tool. Choose the **Output Format** in the Options panel:
 
-- **XISO** (default) - tightly packed, optimized XISO (`.iso`); images that already carry the optimized tag are skipped automatically unless **Skip $SystemUpdate** or **Apply XBE media-enable patch** requires a rewrite.
+- **XISO** (default) - tightly packed, optimized XISO (`.iso`); images that already carry the optimized tag are skipped automatically unless **Skip $SystemUpdate** is enabled or **Apply XBE media-enable patch** is checked (with the patch enabled by default, already-optimized images are rewritten so qualifying `.xbe` files can be patched; uncheck it to allow skipping).
 - **ZAR** — ZArchive (`.zar`, zstd) for direct use in Xenia canary.
 - **CSO** — compressed ISO (`.cso`, CISO v2/LZ4), compatible with the xdvdfs ecosystem.
 - **CCI** — CCI/CCIM (`.cci`, LZ4 level 9 by default), written as a single file.
@@ -90,10 +90,10 @@ See the [Conversion Methods](Conversion-Methods.md) page for details.
 | Option | Behavior when enabled |
 |:---|:---|
 | **Output Format** | Produces `.iso` (optimized XISO), `.zar` (ZArchive/zstd), `.cso` (CISO v2/LZ4), `.cci` (CCI/CCIM), or `.chd` (CHD v5, chdman `createdvd` preset). |
-| **Skip $SystemUpdate** | Excludes the `$SystemUpdate` folder from the output for extra space savings (~100-300 MB). |
-| **Apply XBE media-enable patch** | **Checked by default** (extract-xiso-compatible). Changes one byte (`7D` → `EB`) in `.xbe` files containing the exact 8-byte media-check pattern so games can run from HDD on modded/softmod Xbox; `.xex` files, `.xbe` files without the pattern, and already-patched files are untouched. Emulators do not need it; uncheck for byte-identical archival output. Applies to every output format. |
-| **Delete Originals** | Replaces each input file with its converted version. Deletion happens **only after** the output has been produced and verified. An archive is kept when any entry was skipped or any extracted image was not converted. |
-| **Check Output Integrity** | Audits each new XISO, then compares the output against the source (paths, sizes and per-file SHA-256 hashes) for XISO/CSO/CCI/ZAR; a deliberately removed `$SystemUpdate` folder is ignored, and the exact deterministic `.xbe` media-enable patch is accepted while that option is enabled (with the patch off, `.xbe` bytes must match exactly). CHD is deep-verified (every hunk and hash). |
+| **Skip $SystemUpdate** | Excludes folders named exactly `$SystemUpdate` (at any depth) from the output for extra space savings (~100-300 MB). Similarly named folders such as `$SystemUpdateBackup` are preserved. |
+| **Apply XBE media-enable patch** | **Checked by default** (extract-xiso-compatible). Changes the final byte (`7D` -> `EB`) of every matching occurrence of the exact 8-byte media-check pattern in `.xbe` files so games can run from HDD on modded/softmod Xbox; `.xex` files, `.xbe` files without the pattern, and already-patched files are untouched. Emulators do not need it; uncheck for byte-identical archival output. Applies to every output format. |
+| **Delete original files after successful conversion** | Removes each input file after its output has been produced; deletion happens **only after** conversion succeeds, and after output validation when **Check integrity of the output file** is enabled. An archive is kept when any entry was skipped or any extracted image was not converted. |
+| **Check integrity of the output file** | Structurally audits the source/prepared XISO and compares each output against the source (paths, sizes and per-file SHA-256 hashes) for XISO/CSO/CCI/ZAR; a deliberately removed `$SystemUpdate` folder is ignored, and the exact deterministic `.xbe` media-enable patch is accepted while that option is enabled (with the patch off, `.xbe` bytes must match exactly). CHD is deep-verified (every hunk and hash). |
 | **Search Subfolders** | Includes files found in subdirectories of the input folder in the list. |
 
 ### 5. Start, Monitor, Cancel
@@ -107,10 +107,10 @@ See the [Conversion Methods](Conversion-Methods.md) page for details.
 
 The orchestrator decides per input file:
 
-1. **`.iso`** — converted with the XISOSharp engine (or CHDSharp for CHD) into the selected output format (`.iso`, `.zar`, `.cso`, or `.chd`).
-2. **`.zip` / `.7z` / `.rar`** — extracted to a temporary folder (with automatic drive fallback if the temp drive is short on space), and **every ISO inside is converted**, then temporaries are cleaned up. A single-image archive names its output after the archive rather than the (often cryptic) internal image name; multi-image archives keep the entry names so each disc stays distinct. Entries that are skipped (non-ISO images, unsafe paths) are reported in the log.
+1. **`.iso` / `.xiso` / `.img` / STFS package** - converted with the XISOSharp engine (or CHDSharp for CHD) into the selected output format (`.iso`, `.zar`, `.cso`, `.cci`, or `.chd`).
+2. **`.zip` / `.7z` / `.rar`** - extracted to a temporary folder (with automatic drive fallback if the temp drive is short on space), and **every ISO inside is converted**, then temporaries are cleaned up. A single-image archive names its output after the archive rather than the (often cryptic) internal image name; multi-image archives keep the entry names so each disc stays distinct. Entries that are skipped (non-ISO images, unsafe paths) are reported in the log.
    - Password-protected/encrypted archives are detected and **skipped with a clear message** instead of a cryptic failure.
-   - With **Delete Originals** enabled, an archive is kept whenever an entry was skipped or an image was not converted.
+   - With **Delete original files after successful conversion** enabled, an archive is kept whenever an entry was skipped or an image was not converted.
 3. At the end, a **summary** is logged (files processed, succeeded, failed, skipped) and the operation is finalized.
 
 Files stored in cloud-sync folders (OneDrive, etc.) that are not hydrated locally are detected and retried automatically with exponential backoff while the cloud provider downloads them.
@@ -173,7 +173,7 @@ Use this view to turn container images back into a plain ISO:
 | CHD (Xbox DVD) | the decompressed image copied to an ISO |
 | GOD/SVOD | the mapped logical image copied to an ISO |
 
-Split sets are deleted as a whole when **Delete Originals** is enabled, so no orphaned continuation parts are left behind. For a GOD/SVOD source, the header and every `DataNNNN` fragment in the `.data` folder are removed together.
+Split sets are deleted as a whole when **Delete original files after successful decompression** is enabled, so no orphaned continuation parts are left behind. For a GOD/SVOD source, the header and every `DataNNNN` fragment in the `.data` folder are removed together.
 
 ## The Explorer Tab
 

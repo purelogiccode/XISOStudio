@@ -176,6 +176,36 @@ public sealed class UpdateServiceTests : IDisposable
     }
 
     [Fact]
+    public void CreateInstallPlanWindowsProgramFilesWritableStillSelectsMsi()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        if (string.IsNullOrWhiteSpace(programFiles)) return;
+
+        var appDirectory = Path.Combine(programFiles, "XISO Studio");
+        var env = new UpdateEnvironment
+        {
+            Platform = UpdatePlatform.Windows,
+            Architecture = Architecture.X64,
+            ProcessPath = Path.Combine(appDirectory, "XISOStudio.exe"),
+            AppDirectory = appDirectory,
+            IsAppDirectoryWritable = true,
+            ParentProcessId = 1234,
+            IsSingleFileInstall = true
+        };
+        var update = CreateUpdate("4.0.0", "XISOStudio-4.0.0-win-x64.zip", "XISOStudio-4.0.0-win-x64.msi");
+        var service = CreateService(env, new RouteHandler(new Dictionary<string, byte[]>(StringComparer.Ordinal)));
+
+        var plan = service.CreateInstallPlan(update, out var reason);
+
+        Assert.Null(reason);
+        Assert.NotNull(plan);
+        Assert.Equal(UpdatePackageKind.WindowsMsi, plan.Kind);
+        Assert.Equal("XISOStudio-4.0.0-win-x64.msi", plan.PackageAsset.Name);
+    }
+
+    [Fact]
     public void CreateInstallPlanWindowsReadOnlySelectsMsi()
     {
         var env = CreateWindowsEnvironment(writable: false);
@@ -514,6 +544,51 @@ public sealed class UpdateServiceTests : IDisposable
             service.PrepareUpdateAsync(plan, null, cts.Token));
 
         Assert.True(!Directory.Exists(service.UpdatesRoot) || !Directory.EnumerateDirectories(service.UpdatesRoot).Any());
+    }
+
+    [Fact]
+    public async Task DownloadAndLaunchInstallerCleansStagedAppImageWhenLaunchFails()
+    {
+        var env = CreateLinuxEnvironment(appImage: true);
+        var appImageBytes = "new appimage"u8.ToArray();
+        var checksumBytes = Encoding.UTF8.GetBytes(
+            ChecksumFile("XISOStudio-4.0.0-linux-x64.AppImage", appImageBytes));
+        var update = CreateUpdate("4.0.0", "XISOStudio-4.0.0-linux-x64.AppImage") with
+        {
+            Assets =
+            [
+                CreateAsset("4.0.0", "SHA256SUMS.txt", checksumBytes.Length),
+                CreateAsset("4.0.0", "XISOStudio-4.0.0-linux-x64.AppImage", appImageBytes.Length)
+            ]
+        };
+        var routes = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            [AssetUrl("4.0.0", "SHA256SUMS.txt")] = checksumBytes,
+            [AssetUrl("4.0.0", "XISOStudio-4.0.0-linux-x64.AppImage")] = appImageBytes
+        };
+        var service = CreateService(env, new RouteHandler(routes), startProcess: _ =>
+            throw new InvalidOperationException("cannot start helper"));
+
+        await Assert.ThrowsAsync<UpdateException>(() =>
+            service.DownloadAndLaunchInstallerAsync(update, null, CancellationToken.None));
+
+        var imageDirectory = Path.GetDirectoryName(env.AppImagePath)!;
+        Assert.Empty(Directory.EnumerateFiles(imageDirectory, ".*.new-*"));
+        Assert.True(!Directory.Exists(service.UpdatesRoot) ||
+                    !Directory.EnumerateDirectories(service.UpdatesRoot).Any());
+    }
+
+    [Fact]
+    public void ResolveAppImageTargetFollowsSymlink()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var realPath = Path.Combine(_tempRoot, "real.AppImage");
+        var linkPath = Path.Combine(_tempRoot, "link.AppImage");
+        File.WriteAllText(realPath, "appimage");
+        File.CreateSymbolicLink(linkPath, realPath);
+
+        Assert.Equal(Path.GetFullPath(realPath), UpdateEnvironment.ResolveAppImageTarget(linkPath));
     }
 
     [Fact]

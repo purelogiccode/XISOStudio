@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Formats.Tar;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text.Json;
 using XISOStudio.Services;
 using Xunit;
@@ -141,6 +142,7 @@ public sealed class UpdateApplierTests : IDisposable
         {
             Kind = UpdatePackageKind.LinuxAppImage,
             PayloadPath = payloadPath,
+            PayloadSha256 = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(payloadPath))),
             TargetPath = targetPath,
             ExecutablePath = targetPath
         };
@@ -156,6 +158,83 @@ public sealed class UpdateApplierTests : IDisposable
         Assert.False(File.Exists(payloadPath));
         Assert.NotNull(started);
         Assert.Equal(targetPath, started.FileName);
+    }
+
+    [Fact]
+    public void ApplyRejectsTamperedFilePayloadHashBeforeLaunching()
+    {
+        var imageDirectory = Path.Combine(_tempRoot, "tampered-images");
+        Directory.CreateDirectory(imageDirectory);
+        var targetPath = Path.Combine(imageDirectory, "XISOStudio.AppImage");
+        var payloadPath = Path.Combine(imageDirectory, ".XISOStudio.AppImage.new-test");
+        File.WriteAllText(targetPath, "old appimage");
+        File.WriteAllText(payloadPath, "tampered appimage");
+
+        var manifest = new UpdateManifest
+        {
+            Kind = UpdatePackageKind.LinuxAppImage,
+            PayloadPath = payloadPath,
+            PayloadSha256 = Convert.ToHexStringLower(SHA256.HashData("expected appimage"u8)),
+            TargetPath = targetPath,
+            ExecutablePath = targetPath
+        };
+        var started = false;
+
+        Assert.Throws<InvalidDataException>(() => UpdateApplier.Apply(manifest, _ =>
+        {
+            started = true;
+            return null;
+        }));
+        Assert.False(started);
+        Assert.Equal("old appimage", File.ReadAllText(targetPath));
+        Assert.True(File.Exists(payloadPath));
+    }
+
+    [Fact]
+    public void ApplyRejectsExecutableOutsideTargetFolder()
+    {
+        var payloadDirectory = Path.Combine(_tempRoot, "payload-outside");
+        Directory.CreateDirectory(payloadDirectory);
+        File.WriteAllText(Path.Combine(payloadDirectory, "XISOStudio.exe"), "new executable");
+
+        var targetDirectory = Path.Combine(_tempRoot, "app-outside");
+        Directory.CreateDirectory(targetDirectory);
+        var manifest = new UpdateManifest
+        {
+            Kind = UpdatePackageKind.WindowsPortableZip,
+            PayloadPath = payloadDirectory,
+            TargetPath = targetDirectory,
+            ExecutablePath = Path.Combine(_tempRoot, "elsewhere", "XISOStudio.exe")
+        };
+
+        Assert.Throws<InvalidDataException>(() => UpdateApplier.Apply(manifest, _ => null));
+    }
+
+    [Fact]
+    public void ReplaceDirectoryContentsRollsBackOnMidCopyFailure()
+    {
+        var payloadDirectory = Path.Combine(_tempRoot, "payload-rollback");
+        Directory.CreateDirectory(payloadDirectory);
+        File.WriteAllText(Path.Combine(payloadDirectory, "a.txt"), "new a");
+        File.WriteAllText(Path.Combine(payloadDirectory, "b.txt"), "new b");
+
+        var targetDirectory = Path.Combine(_tempRoot, "app-rollback");
+        Directory.CreateDirectory(targetDirectory);
+        File.WriteAllText(Path.Combine(targetDirectory, "a.txt"), "old a");
+        // A directory at the destination of a payload file forces a mid-copy failure
+        // after earlier files have already been replaced.
+        Directory.CreateDirectory(Path.Combine(targetDirectory, "b.txt"));
+
+        var manifest = new UpdateManifest
+        {
+            Kind = UpdatePackageKind.WindowsPortableZip,
+            PayloadPath = payloadDirectory,
+            TargetPath = targetDirectory,
+            ExecutablePath = Path.Combine(targetDirectory, "XISOStudio.exe")
+        };
+
+        Assert.ThrowsAny<Exception>(() => UpdateApplier.Apply(manifest, _ => null));
+        Assert.Equal("old a", File.ReadAllText(Path.Combine(targetDirectory, "a.txt")));
     }
 
     [Fact]

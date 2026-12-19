@@ -12,7 +12,7 @@
 
 | Requirement | Notes |
 |:---|:---|
-| **Windows 10/11, Linux, or macOS** (x64 or ARM64) | Avalonia application; builds and runs on all three platforms |
+| **Windows 10/11 (x64/ARM64), Linux (x64/ARM64), or macOS (Apple Silicon ARM64)** | Avalonia application; Intel macOS builds are retired |
 | **.NET 11 SDK** | Matches the `net11.0` target; `global.json` pins the required SDK version |
 | **Git** | To clone the repository |
 
@@ -76,11 +76,9 @@ libraries embedded and extracted to a temporary folder on first run):
 dotnet publish XISOStudio -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
 ```
 
-For a self-contained build (no .NET runtime requirement for end users):
-
-```bash
-dotnet publish XISOStudio -c Release -r win-x64 --self-contained true
-```
+The official release packages are always framework-dependent (`--self-contained false`) and require
+the .NET 11.0 Runtime. A local self-contained publish is possible for development, but it is not
+produced by the release workflow.
 
 Supported runtime identifiers:
 
@@ -123,21 +121,21 @@ To build a package locally, run the matching script after `dotnet publish` + cop
 dotnet publish XISOStudio -c Release -r linux-x64 --self-contained false \
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/linux-x64
 cp ReadMe.md WhatsNew.md LICENSE.txt publish/linux-x64/
-packaging/linux/package.sh --version 3.3.5 --rid linux-x64 --arch x86_64 \
+packaging/linux/package.sh --version 3.3.6 --rid linux-x64 --arch x86_64 \
   --publish-dir publish/linux-x64 --output-dir packages --seven-zip 7zz_linux_x64
 
 # Windows (PowerShell)
 dotnet publish XISOStudio -c Release -r win-x64 --self-contained false `
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/win-x64
 Copy-Item ReadMe.md,WhatsNew.md,LICENSE.txt publish/win-x64/
-packaging/windows/package.ps1 -Version 3.3.5 -Rid win-x64 -Arch x64 `
+packaging/windows/package.ps1 -Version 3.3.6 -Rid win-x64 -Arch x64 `
   -PublishDir publish/win-x64 -OutputDir packages
 
 # macOS Apple Silicon
 dotnet publish XISOStudio -c Release -r osx-arm64 --self-contained false \
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/osx-arm64
 cp ReadMe.md WhatsNew.md LICENSE.txt publish/osx-arm64/
-packaging/macos/package.sh --version 3.3.5 --publish-dir publish/osx-arm64 --output-dir packages
+packaging/macos/package.sh --version 3.3.6 --publish-dir publish/osx-arm64 --output-dir packages
 ```
 
 ## Project Notes
@@ -145,5 +143,5 @@ packaging/macos/package.sh --version 3.3.5 --publish-dir publish/osx-arm64 --out
 - **Target framework:** `net11.0` with **Avalonia** (`Avalonia`, `Avalonia.Desktop`, `Avalonia.Themes.Fluent`, `Avalonia.Controls.DataGrid`); C# 15.
 - **Nullable + implicit usings** are enabled.
 - The `References/` folder (vendored sources such as the xdvdfs Rust workspace, if present) is excluded from compilation.
-- Version numbers are maintained in `XISOStudio.csproj` (`AssemblyVersion` / `FileVersion`); the update checker compares against GitHub release tags.
+- Version numbers are maintained in `XISOStudio.csproj` (`Version`, `AssemblyVersion` and `FileVersion`); the update checker compares against GitHub release tags.
 - Windows-only features degrade gracefully on Linux/macOS: the disk read/write speed monitor shows `N/A`, and the 7-Zip CLI fallback ships bundled for every platform (with a system `7z` as a further fallback).

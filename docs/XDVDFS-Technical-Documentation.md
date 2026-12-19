@@ -89,7 +89,7 @@ traversal, sector collection, and range consolidation logic now lives in the
 | Volume descriptor validation | `XisoReader.GetVolumeInfo` / `VolumeInfo` |
 | Directory traversal and sector/ranges | `XisoRanges.GetXisoRanges` |
 | Image rewriting (conversion) | `XisoReader.Rewrite` |
-| Structural audit | `XisoReader.AuditXiso` (used by `XisoIntegrityService`) |
+| Structural audit | `XisoReader.AuditXiso` (used by `XisoIntegrityService`, with shared-read fallbacks for locked images) |
 
 ### Core Responsibilities
 
@@ -471,10 +471,13 @@ The service complements the library with:
 
 - **Pre-flight checks** — verifies the destination drive has enough free space (plus a safety margin) and
   respects the FAT32 4 GB limit before starting.
-- **Already-optimized detection** — `XisoReader.IsOptimizedImage` skips images that are already XISOs.
-- **Partial-output cleanup** — the output file is removed if the rewrite fails or is cancelled.
-- **Optional verification** — when *Check Output Integrity* is enabled, `XisoReader.AuditXiso` runs
-  against the produced image before success is reported.
+- **Already-optimized detection** - `XisoReader.IsOptimizedImage` skips images that are already
+  XISOs unless `$SystemUpdate` removal or the configured `.xbe` media-enable patch is enabled.
+- **Partial-output cleanup** - the output file is removed if the rewrite fails or is cancelled.
+- **Optional verification** - when *Check integrity of the output file* is enabled, the source or
+  prepared XISO is structurally audited with `XisoReader.AuditXiso`, and packed outputs are compared
+  with their source tree/checksums before success is reported; the exact deterministic `.xbe`
+  media-enable patch is accepted only while that option is enabled.
 
 ## Summary
 

@@ -25,7 +25,7 @@ GitHub Actions; no local machine is required to cut a release.
 |:---|:---|:---|:---|
 | **CI** | `.github/workflows/ci.yml` | Push / pull request to `master`, manual | Restore, build in Release, test natively on Windows x64/ARM64, Linux x64/ARM64 and macOS arm64, collect coverage, run InspectCode (gating), validate documentation, and build the Windows ZIP/MSI, Linux tar.gz/AppImage and macOS DMG packages |
 | **Release** | `.github/workflows/release.yml` | Push of a `release_MAJOR.MINOR.PATCH` tag, manual dispatch | Re-run the five-platform tests, verify the tag matches the project version, build and validate all installer/portable packages, and create or update the GitHub release |
-| **Update Wiki** | `.github/workflows/wiki.yml` | Push to `docs/**`, manual | Copy `docs/*.md` into the GitHub wiki, rewrite `.md` links, verify the published page, and verify the Pages build for the same commit |
+| **Update Wiki** | `.github/workflows/wiki.yml` | Push to `docs/**`, manual | Copy `docs/*.md` into the GitHub wiki, rewrite `.md` links, and verify the published page |
 | **Deploy Pages** | `.github/workflows/pages.yml` | Push to `docs/**`, manual | Build the Jekyll site with GitHub Pages and deploy it through the Pages environment |
 
 ### CI stages
@@ -155,9 +155,9 @@ absent, the sync step is skipped with a notice.
 5. Tag and push:
 
    ```bash
-   git tag release_3.3.5
+   git tag release_3.3.6
    git push origin master
-   git push origin release_3.3.5
+   git push origin release_3.3.6
    ```
 
 6. The tag triggers the *Release* workflow, which tests, validates, builds all packages, and

@@ -58,7 +58,18 @@ public class MessageBoxService : IMessageBoxService
         }
         catch (Exception ex)
         {
-            _logger.Error(ex, "Failed to show the message box '{Title}'", title);
+            // Dialog failures during shutdown, a closed owner, or a missing desktop are
+            // environmental conditions; only unexpected failures warrant a bug report.
+            if (ex is ObjectDisposedException or OperationCanceledException or InvalidOperationException
+                or NotSupportedException or UnauthorizedAccessException)
+            {
+                _logger.Information(ex, "Could not show the message box '{Title}'", title);
+            }
+            else
+            {
+                _logger.Error(ex, "Failed to show the message box '{Title}'", title);
+            }
+
             throw;
         }
     }

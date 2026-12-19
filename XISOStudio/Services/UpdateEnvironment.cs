@@ -55,8 +55,9 @@ internal sealed class UpdateEnvironment
                 : UpdatePlatform.Linux;
 
         var processPath = Environment.ProcessPath ?? string.Empty;
-        var appDirectory = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar,
-            Path.AltDirectorySeparatorChar);
+        // TrimEndingDirectorySeparator preserves a filesystem root ("C:\" or "/"), while
+        // TrimEnd would turn it into a drive-relative path or an empty string.
+        var appDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
 
         string? appImagePath = null;
         if (platform == UpdatePlatform.Linux)
@@ -64,7 +65,7 @@ internal sealed class UpdateEnvironment
             var envAppImage = Environment.GetEnvironmentVariable("APPIMAGE");
             if (!string.IsNullOrWhiteSpace(envAppImage) && File.Exists(envAppImage))
             {
-                appImagePath = Path.GetFullPath(envAppImage);
+                appImagePath = ResolveAppImageTarget(envAppImage);
             }
         }
 
@@ -100,6 +101,28 @@ internal sealed class UpdateEnvironment
 #pragma warning disable IL3000 // Assembly.Location is intentionally used to detect single-file bundles.
         return string.IsNullOrEmpty(typeof(UpdateEnvironment).Assembly.Location);
 #pragma warning restore IL3000
+    }
+
+    /// <summary>
+    /// Resolves an AppImage path to its final symlink target so updating a symlinked AppImage
+    /// replaces the real file instead of replacing the symlink itself.
+    /// </summary>
+    /// <param name="appImagePath">Path from the <c>APPIMAGE</c> environment variable.</param>
+    /// <returns>The resolved path, or the full input path when it is not a symlink.</returns>
+    internal static string ResolveAppImageTarget(string appImagePath)
+    {
+        var fullPath = Path.GetFullPath(appImagePath);
+        try
+        {
+            var info = new FileInfo(fullPath);
+            var target = info.ResolveLinkTarget(returnFinalTarget: true);
+            return target?.FullName ?? fullPath;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       or ArgumentException or NotSupportedException)
+        {
+            return fullPath;
+        }
     }
 
     /// <summary>

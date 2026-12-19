@@ -24,7 +24,7 @@
 [![Powered by ZArchiveSharp](https://img.shields.io/badge/Powered%20by-ZArchiveSharp-8A2BE2.svg)](https://github.com/purelogiccode/ZArchiveSharp)
 [![Powered by SharpCompress](https://img.shields.io/badge/Powered%20by-SharpCompress-8A2BE2.svg)](https://github.com/adamhathcock/sharpcompress)
 [![Formats](https://img.shields.io/badge/formats-ISO%20%7C%20XISO%20%7C%20ZAR%20%7C%20CSO%20%7C%20CCI%20%7C%20CHD%20%7C%20GOD-orange.svg)](#supported-formats)
-[![Tests](https://img.shields.io/badge/tests-1824%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-1835%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
 [![Code analyzers](https://img.shields.io/badge/analyzers-Meziantou%20%7C%20Roslynator-blueviolet)](docs/Architecture.md)
 [![Made with C#](https://img.shields.io/badge/Made%20with-C%23-239120.svg?logo=csharp&logoColor=white)](https://dotnet.microsoft.com/languages/csharp)
 [![Nullable](https://img.shields.io/badge/nullable-enabled-blue.svg)](https://learn.microsoft.com/dotnet/csharp/nullable-references)
@@ -66,6 +66,14 @@ Whether you're managing a large collection of Xbox game backups or verifying the
 ---
 
 ## What's New
+
+### v3.3.6 - configurable XBE media-enable patch and deep-review fixes
+
+- **Configurable `.xbe` media-enable patch (on by default)** - the Convert tab now defaults to the extract-xiso-compatible patch (`7D` -> `EB` on each occurrence of `E8 CA FD FF FF 85 C0 7D` in `.xbe` files); uncheck **Apply XBE media-enable patch** for byte-identical archival output. It applies to every output format (XISO, ZAR, CSO, CCI and CHD), while decompression, repair and salvage stay byte-preserving. Output validation accepts the exact deterministic patch only while the option is enabled.
+- **More accurate and consistent conversion** - `Skip $SystemUpdate` now removes folders named exactly `$SystemUpdate` at any depth and preserves similarly named folders such as `$SystemUpdateBackup`; ZAR filtering is consistent regardless of the media-patch setting; STFS packages can also be converted to CHD through a temporary optimized XISO.
+- **Reliability and safety fixes** - valid images held open by a writer (ISO/CISO/CCI/ZAR/CHD/STFS) are read with shared access across conversion, testing, hashing and exploration; archive entries with unsafe Windows names are rejected safely; encrypted/malformed archive classification and logging are quieter; automatic updates now re-verify staged payload hashes, handle MSI timeouts/exit codes, roll back partial portable updates, clean up cancelled/failed staging, preserve root paths and resolve AppImage symlinks; startup update checks no longer race running batches; lock/file-system and update-helper diagnostics stay out of bug reports unless genuinely unexpected.
+- **Dependencies and maintenance** - XISOSharp 2.2.1, Meziantou.Analyzer 3.0.359, expanded regression coverage, and refreshed documentation.
+- **Tests** - 1,835 tests pass, the solution builds with 0 warnings and InspectCode reports 0 findings.
 
 ### v3.3.5 - verified automatic updates
 
@@ -249,9 +257,9 @@ Read the full [What's New](WhatsNew.md) or browse the [Release Notes](docs/Relea
 - **Smart Processing**: Removes video partitions and padding, converting Redump ISOs to playable XISO format
 - **Archive Support**: Process `.zip`, `.7z`, and `.rar` files directly with high-performance extraction via SharpCompress, with an automatic 7-Zip CLI fallback for any archive the built-in extractor cannot open or decompress
 - **Encrypted Archive Detection**: Automatically detects password-protected archives and provides clear guidance for manual extraction, preventing cryptic extraction failures
-- **System Update Removal**: Option to skip the `$SystemUpdate` folder for additional space savings
-- **XBE Media-Enable Patch**: Extract-xiso-compatible checkbox (on by default) that changes one byte (`7D` → `EB`) in `.xbe` files containing the exact media-check pattern so games can run from HDD on modded/softmod Xbox; `.xex` files and non-matching/already-patched `.xbe` files are untouched. Emulators do not need it; uncheck for byte-identical output. Applies to every output format, and integrity validation accepts the exact intentional patch while enabled.
-- **Skip Already Optimized**: Images that already carry the optimized XISO tag are detected and skipped unless `$SystemUpdate` removal or the XBE media-enable patch requires a rewrite
+- **System Update Removal**: Option to skip folders named exactly `$SystemUpdate` for additional space savings (similarly named folders are preserved)
+- **XBE Media-Enable Patch**: Extract-xiso-compatible checkbox (on by default) that changes the final byte (`7D` -> `EB`) of each matching occurrence of the exact media-check pattern in `.xbe` files so games can run from HDD on modded/softmod Xbox; `.xex` files and non-matching/already-patched `.xbe` files are untouched. Emulators do not need it; uncheck for byte-identical output. Applies to every output format, and integrity validation accepts the exact intentional patch while enabled.
+- **Skip Already Optimized**: Images that already carry the optimized XISO tag are detected and skipped unless **Skip $SystemUpdate** is enabled or **Apply XBE media-enable patch** is checked (with the default-on patch option, already-optimized images are rewritten so qualifying `.xbe` files can be patched; uncheck it to allow skipping).
 
 ### ✅ Integrity Testing
 - **Structural Validation**: Deep traversal of the XDVDFS file tree (ISO, CSO, CCI, and the Xbox filesystem inside CHD images), the ZAR archive tree, or the SHA-1 hash tree of an XBLA/XBLIG STFS package
@@ -329,8 +337,8 @@ your installation it offers to download and install the update:
 3. Click **"Select Output Folder"** to specify where converted files will be saved
 4. Configure options:
     - **Apply XBE media-enable patch**: Checked by default for extract-xiso-compatible output; uncheck for byte-identical archival copies
-    - **Skip $SystemUpdate**: Omit the `$SystemUpdate` folder to save space
-    - **Delete original files after successful conversion**: Replace inputs with converted versions after verification
+    - **Skip $SystemUpdate**: Omit folders named exactly `$SystemUpdate` (at any depth) to save space
+    - **Delete original files after successful conversion**: Remove inputs after conversion succeeds (and after validation when enabled)
     - **Check integrity of the output file**: Validate each converted output before reporting success
 5. Click **"Start Conversion"** to start the batch process
 
@@ -357,8 +365,8 @@ All conversion is performed by the **[XISOSharp](https://github.com/purelogiccod
 - **Output Size**: Smallest — video partition, padding, and inter-file gaps are removed
 - **No External Tool**: The engine is a managed library bundled with the application
 - **Redump-Aware**: Automatically detects XGD1/XGD2/XGD3 and hybrid partition offsets
-- **Already Optimized**: Images carrying the optimized tag are skipped automatically unless `$SystemUpdate` removal or the XBE media-enable patch requires a rewrite
-- **XBE Media-Enable Patch**: Optional extract-xiso-compatible patch for qualifying `.xbe` files (on by default) so games can run from HDD on modded/softmod Xbox; uncheck for byte-identical output
+- **Already Optimized**: Images carrying the optimized tag are skipped automatically unless **Skip $SystemUpdate** is enabled or **Apply XBE media-enable patch** is checked (the patch option is on by default, so already-optimized images are rewritten while it is enabled)
+- **XBE Media-Enable Patch**: Extract-xiso-compatible patch for qualifying `.xbe` files (on by default) so games can run from HDD on modded/softmod Xbox; uncheck for byte-identical output
 
 ### What Gets Removed
 
@@ -384,7 +392,7 @@ XISOSharp Output:
 
 | Operation        | Supported Formats                              |
 |:-----------------|:-----------------------------------------------|
-| **Conversion**   | `.iso`, `.xiso`, `.img` (Redump or optimized XISO), `.zip`, `.7z`, `.rar` |
+| **Conversion**   | `.iso`, `.xiso`, `.img` (Redump or optimized XISO), `.zip`, `.7z`, `.rar`, XBLA/XBLIG STFS packages |
 | **Output**       | `.iso` (XISO), `.zar` (ZAR), `.cso` (CSO), `.cci` (CCI), `.chd` (CHD) |
 | **Decompression** | `.cso`, `.cci`, `.zar`, `.chd` (Xbox DVD CHDs), GOD/SVOD → `.iso` |
 | **Testing**      | `.iso`, `.xiso`, `.img`, `.cso` (CISO, incl. split `.1.cso` part sets), `.cci` (CCI, incl. split sets), `.zar` (ZAR), `.chd` (Xbox DVD CHDs), GOD/SVOD headers (with their `.data` folders), XBLA/XBLIG STFS packages |
@@ -403,7 +411,7 @@ Utilizes `Microsoft.Extensions.DependencyInjection` for comprehensive service ma
 Logging runs through a single [Serilog](https://serilog.net/) pipeline with three sinks: the on-screen log viewer (`UiLogSink`), a rolling daily file log (`%LocalAppData%\XISOStudio\logs`), and a bug-report sink (`BugReportSink`) that forwards every **Warning-or-higher** event to the Bug Report API. Reports include complete environment, error, and exception sections; expected user/environmental errors are logged at Information level so they never generate noise.
 
 ### Testing
-A comprehensive [xUnit](https://xunit.net/) test suite (`XISOStudio.Tests`) covers models, services, and image services with 1,500+ tests, using [Moq](https://github.com/devlooped/moq) for mocking.
+A comprehensive [xUnit](https://xunit.net/) test suite (`XISOStudio.Tests`) covers models, services, and image services with 1,835 tests, using [Moq](https://github.com/devlooped/moq) for mocking.
 
 ### Technical Documentation
 For a deep dive into the XDVDFS format, binary file structures, and the conversion algorithm, see the [XDVDFS Technical Documentation](docs/XDVDFS-Technical-Documentation.md). The full documentation (including installation, usage, troubleshooting, architecture, and [release notes](docs/Release-Notes.md)) lives in the [docs folder](docs/index.md) and is published both as the repository wiki and as the [GitHub Pages site](https://purelogiccode.github.io/XISOStudio/) — the wiki uses `docs/_Sidebar.md` and the Pages site uses `docs/_layouts/default.html`, so both get the same side menu. Highlights of the latest release are summarized in [What's New](WhatsNew.md).

@@ -65,8 +65,9 @@ All packages are framework-dependent: install the
    Security**).
 
 > **Tip:** The portable Windows ZIP and Linux tar.gz can be placed anywhere writable. Avoid running
-> from protected locations if you want the application to replace originals, move files, or write its
-> logs next to the app. See [Troubleshooting — Access Denied](Troubleshooting-and-FAQ.md#access-to-the-path-is-denied).
+> from protected locations if you want the application to update itself in place or delete/move
+> converted source files. Logs are stored in the per-user application-data folder. See
+> [Troubleshooting - Access Denied](Troubleshooting-and-FAQ.md#access-to-the-path-is-denied).
 
 ---
 
@@ -102,7 +103,7 @@ The application targets **.NET 11.0**. If it fails to start with a message about
 1. Download and install the **.NET 11.0 Runtime** for your platform and architecture from <https://dotnet.microsoft.com/download/dotnet/11.0>.
 2. Re-launch the application.
 
-Alternatively, some releases may be published as self-contained builds that bundle the runtime — check the release notes on the [Releases](https://github.com/purelogiccode/XISOStudio/releases) page.
+All published packages are framework-dependent and require the **.NET 11.0 Runtime** on every platform; the runtime is not bundled.
 
 ---
 
@@ -138,9 +139,9 @@ manual update instead:
 - **Linux AppImage:** replace the old `.AppImage` file.
 - **macOS:** open the DMG and drag the new **XISO Studio** into Applications, replacing the old copy.
 
-Your settings are not stored in the application folder, so replacing it is always safe. Update
-packages are staged under the per-user application-data folder (`XISOStudio/updates`) and old
-working folders are cleaned automatically.
+The application does not store settings in the application folder, so replacing it is safe. Logs
+and update working folders are stored under the per-user application-data folder
+(`XISOStudio/logs` and `XISOStudio/updates`), and old working folders are cleaned automatically.
 
 ---
 
@@ -153,7 +154,7 @@ working folders are cleaned automatically.
 - **macOS:** move **XISO Studio** from Applications to the Trash.
 
 The portable packages do not write to the registry or system folders. The app stores logs and
-settings under the user profile.
+update working files under the user profile.
 
 ---
 
@@ -161,7 +162,7 @@ settings under the user profile.
 
 The installation is designed to be safe for long batch jobs:
 
-- **Atomic operations** — converted files are verified before originals are deleted (when *Replace Originals* is enabled).
+- **Atomic operations** - originals are deleted only after conversion succeeds (and passes optional output validation when *Check integrity of the output file* is enabled).
 - **Automatic cleanup** - orphaned temporary files from interrupted jobs are removed at startup.
 - **Verified automatic updates** - update packages are downloaded over HTTPS from the GitHub release
   and verified against the published `SHA256SUMS.txt` before anything is replaced.

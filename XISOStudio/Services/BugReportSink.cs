@@ -62,7 +62,11 @@ public class BugReportSink : ILogEventSink
             if (IsFrameworkEvent(logEvent)) return;
 
             // Fatal paths report once synchronously; skip the fire-and-forget duplicate.
-            if (logEvent.Properties.ContainsKey(ReportedExternallyProperty)) return;
+            if (logEvent.Properties.TryGetValue(ReportedExternallyProperty, out var reported) &&
+                reported is ScalarValue { Value: true })
+            {
+                return;
+            }
 
             var bugReportService = _bugReportServiceAccessor();
             if (bugReportService is null) return;

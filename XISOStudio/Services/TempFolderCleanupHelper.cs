@@ -219,7 +219,7 @@ public static class TempFolderCleanupHelper
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 logger.Information("Cleaning up orphaned temp folder: {TempFolder}", Path.GetFileName(dir));
-                await TryDeleteDirectoryWithRetryAsync(dir, 3, 1000, logger, CancellationToken.None);
+                await TryDeleteDirectoryWithRetryAsync(dir, 3, 1000, logger, cancellationToken);
             }
 
             var removedCount = directoriesToClean.Count(static dir => !Directory.Exists(dir));

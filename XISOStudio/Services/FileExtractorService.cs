@@ -173,9 +173,10 @@ public class FileExtractorService : IFileExtractor
     {
         try
         {
-            // Open the file with read access to trigger hydration
-            await using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096,
-                FileOptions.Asynchronous);
+            // Open the file with read access to trigger hydration. Share write/delete so a
+            // sync client holding the placeholder open does not look like a provider failure.
+            await using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous);
 
             // Read a small portion to ensure the file is fully available
             var buffer = new byte[1];
@@ -195,6 +196,15 @@ public class FileExtractorService : IFileExtractor
         {
             _logger.Debug(ex, "Cloud file provider is not running for {FilePath}", filePath);
             return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       or FileNotFoundException or DirectoryNotFoundException
+                                       or PathTooLongException or NotSupportedException)
+        {
+            // A locked/missing/unreadable placeholder is a real file-system condition;
+            // surface it to the extraction classifier instead of blaming the cloud provider.
+            _logger.Information(ex, "Could not hydrate cloud file {FilePath}: {Reason}", filePath, ex.Message);
+            throw;
         }
         catch (Exception ex)
         {
@@ -364,12 +374,13 @@ public class FileExtractorService : IFileExtractor
         try
         {
             var fullPath = Path.GetFullPath(extractionPath);
-            var root = Path.GetPathRoot(fullPath);
+            var root = PathHelper.GetVolumeRoot(fullPath);
             if (string.IsNullOrEmpty(root)) return;
 
             var drive = new DriveInfo(root);
             if (drive.IsReady &&
-                drive.DriveFormat.Equals("FAT32", StringComparison.OrdinalIgnoreCase) &&
+                (drive.DriveFormat.Equals("FAT32", StringComparison.OrdinalIgnoreCase) ||
+                 drive.DriveFormat.Equals("vfat", StringComparison.OrdinalIgnoreCase)) &&
                 maxEntrySize > (4L * 1024 * 1024 * 1024) - 1)
             {
                 var message =
@@ -452,9 +463,28 @@ public class FileExtractorService : IFileExtractor
             var (totalSize, fileCount) = await Task.Run(() =>
             {
                 using var archive = ArchiveFactory.OpenArchive(archivePath);
-                var entries = archive.Entries.Where(static e => !e.IsDirectory).ToList();
-                var count = entries.Count;
-                var size = entries.Sum(static e => e.Size);
+                long size = 0;
+                var count = 0;
+                foreach (var entry in archive.Entries)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (entry.IsDirectory) continue;
+
+                    count++;
+                    try
+                    {
+                        checked
+                        {
+                            size += entry.Size;
+                        }
+                    }
+                    catch (OverflowException ex)
+                    {
+                        throw new InvalidDataException(
+                            "The archive declares an invalid total uncompressed size.", ex);
+                    }
+                }
+
                 return (size, count);
             }, token);
 
@@ -620,6 +650,8 @@ public class FileExtractorService : IFileExtractor
 
         try
         {
+            archivePath = Path.GetFullPath(archivePath);
+            extractionPath = Path.GetFullPath(extractionPath);
             var exeDir = Path.GetDirectoryName(_sevenZipExePath) ?? AppDomain.CurrentDomain.BaseDirectory;
             using var process = new Process();
             process.StartInfo = new ProcessStartInfo
@@ -770,12 +802,20 @@ public class FileExtractorService : IFileExtractor
 
                             var entryPath = entry.Key;
 
-                            // Strict Zip Slip check: Skip suspicious paths entirely
-                            if (entryPath != null && (Path.IsPathRooted(entryPath) || entryPath.Split('\\', '/')
-                                    .Any(static p => string.Equals(p, "..", StringComparison.OrdinalIgnoreCase))))
+                            // Strict Zip Slip check: Skip suspicious paths entirely. Each
+                            // component must also be a safe host filename (no invalid Windows
+                            // characters, alternate-data-stream colons, control characters or
+                            // reserved device names); otherwise the extraction could write
+                            // outside the intended file or log an application error.
+                            var segments = entryPath?.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+                            if (entryPath != null &&
+                                (Path.IsPathRooted(entryPath) || segments is null || segments.Length == 0 ||
+                                 segments.Any(static segment =>
+                                     !string.Equals(segment, ".", StringComparison.Ordinal) &&
+                                     !PathHelper.IsSafeFileNameComponent(segment))))
                             {
-                                _logger.Warning(
-                                    "Skipping entry {EntryPath} - potential path traversal (Zip Slip) detected.",
+                                _logger.Information(
+                                    "Skipping entry {EntryPath} - unsafe or path traversal archive entry.",
                                     entryPath);
                                 skippedEntries.Add(entryPath);
                                 continue;
@@ -796,7 +836,7 @@ public class FileExtractorService : IFileExtractor
 
                                 if (!fullDestPath.StartsWith(basePath, PathHelper.PathComparison))
                                 {
-                                    _logger.Warning(
+                                    _logger.Information(
                                         "Skipping entry {EntryPath} - potential path traversal (Zip Slip) detected.",
                                         entryPath);
                                     skippedEntries.Add(entryPath);
@@ -842,6 +882,7 @@ public class FileExtractorService : IFileExtractor
                 throw new IOException(userMessage, ex);
             }
 
+            ResetExtractionDirectory(extractionPath);
             var cliResult = await TryExtractWithSevenZipCliAsync(archivePath, extractionPath, token);
             if (cliResult)
             {
@@ -850,6 +891,14 @@ public class FileExtractorService : IFileExtractor
             }
 
             _logger.Information("Extraction failed for {ArchiveFileName}.", archiveFileName);
+            return ArchiveExtractionResult.Failed;
+        }
+        catch (CryptographicException)
+        {
+            _logger.Information(
+                "{ArchiveFileName} is encrypted/password-protected. This application cannot extract password-protected archives. Please extract the archive manually using a tool that supports passwords (e.g., WinRAR, 7-Zip) and re-package it without encryption.",
+                archiveFileName);
+
             return ArchiveExtractionResult.Failed;
         }
         catch (NotSupportedException notSupportedEx) when (
@@ -890,11 +939,12 @@ public class FileExtractorService : IFileExtractor
                 // The fallback tool is missing, so the actionable install hint is surfaced
                 // to the user as a real failure. A throw inside a catch block is not caught
                 // by the sibling clauses of this try, so it bypasses the generic error
-                // logging below — the orchestrator classifies the IOException as an
+                // logging below - the orchestrator classifies the IOException as an
                 // environmental error and keeps the batch going.
                 throw new IOException(userMessage, notSupportedEx);
             }
 
+            ResetExtractionDirectory(extractionPath);
             var cliResult = await TryExtractWithSevenZipCliAsync(archivePath, extractionPath, token);
             if (cliResult)
             {
@@ -994,14 +1044,6 @@ public class FileExtractorService : IFileExtractor
             // Cloud file errors are environmental, do not report as bugs
             throw new IOException(userMessage, ex);
         }
-        catch (CryptographicException)
-        {
-            _logger.Information(
-                "{ArchiveFileName} is encrypted/password-protected. This application cannot extract password-protected archives. Please extract the archive manually using a tool that supports passwords (e.g., WinRAR, 7-Zip) and re-package it without encryption.",
-                archiveFileName);
-
-            return ArchiveExtractionResult.Failed;
-        }
         catch (Exception ex)
         {
             // Provide user-friendly message for corrupt archives
@@ -1057,6 +1099,14 @@ public class FileExtractorService : IFileExtractor
                 _logger.Information(
                     "Access denied while extracting {ArchiveFileName}. Check the file/folder permissions and try again.",
                     archiveFileName);
+            }
+            else if (ex is PathTooLongException or NotSupportedException or ArgumentException)
+            {
+                // Illegal entry names, overly long paths and invalid destination arguments are
+                // input conditions, not application defects.
+                _logger.Information(ex,
+                    "Could not extract {ArchiveFileName} because of a host file-system condition: {Message}",
+                    archiveFileName, ex.Message);
             }
             else
             {

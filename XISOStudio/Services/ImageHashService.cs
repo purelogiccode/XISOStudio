@@ -92,12 +92,15 @@ public sealed class ImageHashService : IImageHashService
     /// <returns>The whole-image and tree hashes.</returns>
     private ImageHashes ComputeXiso(string imagePath, CancellationToken token)
     {
-        var hashes = XisoImageHash.Compute(imagePath, token);
+        using var stream = XisoImageSource.OpenRead(imagePath, FileShare.ReadWrite);
+        var hashes = XisoImageHash.Compute(stream, token);
 
         string? treeHash = null;
         try
         {
-            treeHash = XisoChecksum.ComputeImageChecksumHex(imagePath, ct: token);
+            using var device = new StreamBlockDevice(stream, leaveOpen: true);
+            var digest = XisoChecksum.ComputeImageChecksum(device, Path.GetFileName(imagePath), ct: token);
+            treeHash = Convert.ToHexStringLower(digest);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException)
         {
@@ -117,7 +120,7 @@ public sealed class ImageHashService : IImageHashService
     /// <returns>The whole-image and tree hashes.</returns>
     private ImageHashes ComputeChd(string imagePath, CancellationToken token)
     {
-        var openError = ChdFile.Open(imagePath, out var chd, token);
+        var openError = ChdSupport.OpenShared(imagePath, token, out var chd);
         if (openError != ChdError.Chderrnone || chd is null)
         {
             throw new InvalidDataException($"Not a valid CHD image ({openError.GetMessage()}): {imagePath}");
@@ -180,11 +183,103 @@ public sealed class ImageHashService : IImageHashService
             : (long)reader.TotalUncompressedSize;
 
         var stored = ComputeStoredFileHashes(imagePath, token);
-        var treeHash = XisoChecksum.ComputeZarChecksumHex(imagePath, token);
+        var treeHash = ComputeZarTreeHashHex(reader, imagePath, token);
 
         return new ImageHashes(totalBytes, stored.Crc32, stored.Md5, stored.Sha1, stored.Sha256, null,
             treeHash,
             "Whole-file hashes cover the stored .zar archive; the tree hash covers its extracted contents.");
+    }
+
+    /// <summary>
+    /// Computes the xdvdfs-compatible SHA3-256 tree hash from an already-open, shared ZAR reader.
+    /// The algorithm matches <c>XisoChecksum.ComputeZarChecksum</c>: sorted entry paths followed by
+    /// each file's bytes.
+    /// </summary>
+    /// <param name="reader">Open ZAR archive reader.</param>
+    /// <param name="imagePath">Archive path used for the fallback implementation.</param>
+    /// <param name="token">Token that cancels hashing.</param>
+    /// <returns>Lowercase hexadecimal SHA3-256 tree hash.</returns>
+    private string ComputeZarTreeHashHex(ZArchiveReader reader, string imagePath, CancellationToken token)
+    {
+        if (!SHA3_256.IsSupported)
+        {
+            return XisoChecksum.ComputeZarChecksumHex(imagePath, token);
+        }
+
+        var entries = new SortedDictionary<string, (bool IsDirectory, uint Node, ulong Size)>(
+            StringComparer.Ordinal);
+        CollectZarTree(reader, ZArchiveReader.RootNode, string.Empty, entries, token, 0);
+
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA3_256);
+        var buffer = ArrayPool<byte>.Shared.Rent(2 * 1024 * 1024);
+        try
+        {
+            foreach (var (path, value) in entries)
+            {
+                token.ThrowIfCancellationRequested();
+                hash.AppendData(System.Text.Encoding.UTF8.GetBytes(path));
+                if (value.IsDirectory || value.Size == 0) continue;
+
+                ulong consumed = 0;
+                var remaining = value.Size;
+                while (remaining != 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var toRead = (int)Math.Min((ulong)buffer.Length, remaining);
+                    var read = reader.ReadFromFile(value.Node, consumed, buffer.AsSpan(0, toRead));
+                    if (read == 0)
+                    {
+                        throw new IOException(
+                            $"Truncated ZArchive file data for {path}: expected {value.Size}, remaining {remaining}");
+                    }
+
+                    hash.AppendData(buffer, 0, (int)read);
+                    consumed += read;
+                    remaining -= read;
+                }
+            }
+
+            return Convert.ToHexStringLower(hash.GetHashAndReset());
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>Collects the ZAR tree entries in the same path format as XISOSharp's checksum.</summary>
+    /// <param name="reader">Open ZAR archive reader.</param>
+    /// <param name="node">Node handle to walk.</param>
+    /// <param name="parent">Current path prefix.</param>
+    /// <param name="entries">Map receiving path to entry metadata.</param>
+    /// <param name="token">Token that cancels the walk.</param>
+    /// <param name="depth">Current recursion depth.</param>
+    private static void CollectZarTree(ZArchiveReader reader, uint node, string parent,
+        SortedDictionary<string, (bool IsDirectory, uint Node, ulong Size)> entries,
+        CancellationToken token, int depth)
+    {
+        token.ThrowIfCancellationRequested();
+        if (depth > 64)
+        {
+            throw new InvalidDataException($"ZArchive directory depth exceeds 64 at '{parent}'.");
+        }
+
+        var count = reader.GetDirEntryCount(node);
+        for (uint i = 0; i < count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!reader.TryGetDirEntry(node, i, out var childNode, out var entry))
+            {
+                throw new InvalidDataException($"Invalid ZArchive directory entry in '{parent}'.");
+            }
+
+            var path = parent + "/" + entry.Name;
+            entries[path] = (entry.IsDirectory, childNode, entry.Size);
+            if (entry.IsDirectory)
+            {
+                CollectZarTree(reader, childNode, path, entries, token, depth + 1);
+            }
+        }
     }
 
     /// <summary>

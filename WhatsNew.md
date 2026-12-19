@@ -2,6 +2,50 @@
 
 <!-- Keep this file focused on the newest release. Full history lives in docs/Release-Notes.md. -->
 
+## Version 3.3.6
+
+**Release date:** December 2026
+
+Version 3.3.6 makes the extract-xiso-compatible **XBE media-enable patch**
+configurable and enabled by default, and applies a deep-review pass across the
+conversion, archive, updater and image-handling pipelines.
+
+### Highlights
+
+- **Configurable `.xbe` media-enable patch** - the Convert tab's **Apply XBE
+  media-enable patch** checkbox is checked by default. Only `.xbe` files
+  containing the exact 8-byte media-check pattern (`E8 CA FD FF FF 85 C0 7D`)
+  change, with the final byte of each matching occurrence rewritten from `7D` to
+  `EB`; `.xex` files and non-matching/already-patched files stay untouched.
+  Uncheck it for byte-identical archival output. Conversion validation accepts
+  only the exact deterministic patch while the option is enabled, and
+  decompression, repair and salvage remain byte-preserving.
+- **Consistent conversion behavior** - the patch applies to all five output
+  formats (XISO, ZAR, CSO, CCI and CHD). `Skip $SystemUpdate` now removes only
+  folders named exactly `$SystemUpdate` at any depth, preserving similarly named
+  folders such as `$SystemUpdateBackup`; ZAR filtering behaves the same whether
+  the patch option is on or off; XBLA/XBLIG STFS packages can also be converted
+  to CHD through a temporary optimized XISO. XISOSharp 2.2.1 adds the validation
+  support and fixes.
+- **Share-aware image handling** - valid ISO/CISO/CCI/ZAR/CHD/STFS images held
+  open by a sync client, antivirus scanner or another reader/writer can still be
+  converted, decompressed, hashed, tested and explored. CHD files are opened
+  with a shared stream and classified/media-checked through the open instance.
+- **Safer archives and clearer reporting** - archive entries with unsafe Windows
+  names (traversal, invalid characters, reserved device names, trailing dots or
+  spaces) are skipped instead of failing extraction or creating alternate data
+  streams; encrypted and malformed archives are classified as input conditions
+  without automatic bug reports, and archive-info scans honor cancellation.
+- **Updater hardening** - staged file payloads are re-verified against their
+  SHA-256 hash before applying, MSI upgrades check exit codes and time out
+  instead of hanging, portable updates roll back on mid-copy failure, cancelled
+  or failed launches clean up staged files, root install paths and AppImage
+  symlinks are handled correctly, Program Files installations stay MSI-managed
+  even when elevated, and startup update checks cannot overlap a running batch.
+- **Dependencies and tests** - XISOSharp 2.2.1 and Meziantou.Analyzer 3.0.359;
+  1,835 tests pass, the solution builds with 0 warnings and InspectCode reports
+  0 findings.
+
 ## Version 3.3.5
 
 **Release date:** December 2026

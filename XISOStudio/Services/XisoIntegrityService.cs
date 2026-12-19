@@ -8,7 +8,9 @@ using XISOStudio.Interfaces;
 using XISOStudio.Models;
 using Serilog;
 using XISOSharp;
+using XISOSharp.BlockDevice;
 using XISOSharp.Interfaces;
+using XISOSharp.Models;
 using ZArchiveSharp;
 
 namespace XISOStudio.Services;
@@ -105,11 +107,13 @@ public class XisoIntegrityService : IXisoIntegrityService
                     return false;
                 }
 
+                token.ThrowIfCancellationRequested();
+
                 // 2. Logical structure test: deep audit of the XDVDFS directory tree.
                 // The audit does not require the optimized tag; raw (unconverted) dumps
                 // legitimately lack it, and the tag state is reported via IsOptimized.
                 _logger.Information("Validating XDVDFS directory structure...");
-                var audit = XisoReader.AuditXiso(isoPath, requireOptimizedTag: false);
+                var audit = AuditXisoShared(isoPath, requireOptimizedTag: false);
 
                 if (audit.Issues.Count > 0)
                 {
@@ -146,9 +150,11 @@ public class XisoIntegrityService : IXisoIntegrityService
                 if (ex is not FileNotFoundException) ReportInvalidIso(progress);
                 return false;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                           or NotSupportedException or ArgumentException)
             {
-                // Permission and I/O problems are environmental, not an application defect.
+                // Permission, unsupported-format and I/O problems are environmental/input
+                // conditions, not application defects.
                 _logger.Information(ex, "Integrity check could not access {FileName}", fileName);
                 return false;
             }
@@ -169,10 +175,40 @@ public class XisoIntegrityService : IXisoIntegrityService
     /// <returns><c>true</c> when the exception indicates a missing, unsupported, or corrupt input image; otherwise <c>false</c>.</returns>
     private static bool IsInputError(Exception ex)
     {
-        return ex is XisoFormatException or XisoEmptyException or InvalidDataException or ExtractErrorException
-                   or CciException or FileNotFoundException or EndOfStreamException ||
-               (ex is IOException ioException &&
-                ioException.Message.StartsWith("Read error", StringComparison.OrdinalIgnoreCase));
+        return ImageErrorClassifier.IsInvalidImageError(ex) || ex is FileNotFoundException;
+    }
+
+    /// <summary>
+    /// Audits an ISO/CISO/CCI/GOD image through a shared read-only stream so a writer holding
+    /// the image does not make a valid image fail the structural test.
+    /// </summary>
+    /// <param name="isoPath">Path of the image to audit.</param>
+    /// <param name="requireOptimizedTag">Whether the optimized tag must be present.</param>
+    /// <returns>The structural audit result.</returns>
+    private static AuditResult AuditXisoShared(string isoPath, bool requireOptimizedTag)
+    {
+        // Use the path-based audit when no writer currently holds the image (its diagnostics
+        // are the most detailed), and fall back to a shared block-device audit when an active
+        // writer would make the library's default FileShare.Read open fail.
+        var pathAuditAvailable = false;
+        try
+        {
+            using var probe = new FileStream(isoPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            pathAuditAvailable = true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A writer holding the image prevents FileShare.Read probing; try the shared path.
+        }
+
+        if (pathAuditAvailable)
+        {
+            return XisoReader.AuditXiso(isoPath, requireOptimizedTag);
+        }
+
+        using var stream = XisoReader.OpenImageStream(isoPath, FileShare.ReadWrite);
+        using var device = new StreamBlockDevice(stream, leaveOpen: false);
+        return XisoReader.AuditXiso(device, Path.GetFileName(isoPath), requireOptimizedTag);
     }
 
     /// <summary>
@@ -338,11 +374,13 @@ public class XisoIntegrityService : IXisoIntegrityService
                 Formatter.FormatBytes((long)Math.Min(report.UncompressedSize, long.MaxValue)), report.Ratio);
         }
 
+        token.ThrowIfCancellationRequested();
+
         // 2. Logical structure test over the decompressed image. XISOSharp's audit
         // accepts CCI inputs through XisoImageSource, so the filesystem sees the same
         // bytes CCISharp decoded above.
         _logger.Information("Validating XDVDFS directory structure...");
-        var audit = XisoReader.AuditXiso(cciPath, requireOptimizedTag: false);
+        var audit = AuditXisoShared(cciPath, requireOptimizedTag: false);
         if (audit.Issues.Count > 0)
         {
             _logger.Information("Structural validation failed for {FileName}:", fileName);
@@ -487,24 +525,50 @@ public class XisoIntegrityService : IXisoIntegrityService
             "Note: This verifies the CHD container checksums and the Xbox filesystem structure.");
 
         // Only Xbox DVD images are supported; reject CD/GD-ROM/hard-disk/unknown CHDs early.
-        // Child CHDs (which need a parent file) surface as an open error here.
-        var classifyError = Chd.Classify(chdPath, out var classification);
-        if (classifyError != ChdError.Chderrnone || !string.Equals(classification, "dvd", StringComparison.Ordinal))
+        // Open with read/write sharing so a writer holding the CHD does not block testing.
+        FileStream chdFileStream;
+        try
         {
-            var reason = classifyError != ChdError.Chderrnone
-                ? classifyError.GetMessage()
-                : classification ?? "unknown media type";
-            _logger.Information("CHD image is not a supported Xbox DVD image ({Reason}): {FileName}",
-                reason, fileName);
-            return classifyError != ChdError.Chderrnone && IsChdUnavailable(classifyError)
-                ? IntegrityOutcome.Unavailable
-                : IntegrityOutcome.InvalidImage;
+            chdFileStream = new FileStream(chdPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
+                1024 * 1024, FileOptions.RandomAccess);
+        }
+        catch (FileNotFoundException)
+        {
+            return IntegrityOutcome.Unavailable;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.Information(ex, "CHD image could not be opened: {FileName}", fileName);
+            return IntegrityOutcome.Unavailable;
         }
 
-        // 1. Container verification: header-only by default, every hunk plus checksums for a deep scan.
-        using (var stream = new FileStream(chdPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024))
+        using (chdFileStream)
         {
-            var result = Chd.CheckFile(stream, fileName, performDeepScan,
+            var classifyError = ChdSupport.OpenStream(chdFileStream, ownsStream: false, token, out var probe);
+            string? classification = null;
+            if (classifyError == ChdError.Chderrnone && probe is not null)
+            {
+                using (probe)
+                {
+                    classification = ChdSupport.Classify(probe);
+                }
+            }
+
+            if (classifyError != ChdError.Chderrnone || !string.Equals(classification, "dvd", StringComparison.Ordinal))
+            {
+                var reason = classifyError != ChdError.Chderrnone
+                    ? classifyError.GetMessage()
+                    : classification ?? "unknown media type";
+                _logger.Information("CHD image is not a supported Xbox DVD image ({Reason}): {FileName}",
+                    reason, fileName);
+                return classifyError != ChdError.Chderrnone && IsChdUnavailable(classifyError)
+                    ? IntegrityOutcome.Unavailable
+                    : IntegrityOutcome.InvalidImage;
+            }
+
+            // 1. Container verification: header-only by default, every hunk plus checksums for a deep scan.
+            chdFileStream.Position = 0;
+            var result = Chd.CheckFile(chdFileStream, fileName, performDeepScan,
                 performDeepScan ? CreateChdVerifyProgressAdapter(progress) : null, token);
 
             if (!result.IsSuccess)
@@ -517,38 +581,38 @@ public class XisoIntegrityService : IXisoIntegrityService
             }
 
             _logger.Information("CHD container is valid (V{Version}, SHA1: {Sha1}).", result.Version, result.Sha1Hex);
-        }
 
-        // 2. Xbox filesystem audit over the decompressed image.
-        _logger.Information("Validating Xbox filesystem structure...");
-        var chdOpenError = ChdFile.Open(chdPath, out var chd, token);
-        if (chdOpenError != ChdError.Chderrnone || chd is null)
-        {
-            _logger.Information("Could not open CHD image for filesystem validation: {Error}",
-                chdOpenError.GetMessage());
-            return IsChdUnavailable(chdOpenError)
-                ? IntegrityOutcome.Unavailable
-                : IntegrityOutcome.InvalidImage;
-        }
+            // 2. Xbox filesystem audit over the decompressed image.
+            _logger.Information("Validating Xbox filesystem structure...");
+            chdFileStream.Position = 0;
+            var chdOpenError = ChdSupport.OpenStream(chdFileStream, ownsStream: false, token, out var chd);
+            if (chdOpenError != ChdError.Chderrnone || chd is null)
+            {
+                _logger.Information("Could not open CHD image for filesystem validation: {Error}",
+                    chdOpenError.GetMessage());
+                return IsChdUnavailable(chdOpenError)
+                    ? IntegrityOutcome.Unavailable
+                    : IntegrityOutcome.InvalidImage;
+            }
 
-        // The audit walks the image sequentially; the 32-hunk cache avoids re-decompression.
-        // CHDSharp 1.7.3's background read-ahead intermittently returns corrupt hunks under
-        // concurrent load (Chderrinvaliddata/Chderrdecompressionerror), so it stays disabled.
-        chd.ConfigureCache(32);
-        chd.ConfigureReadAhead(0);
+            // The audit walks the image sequentially; the 32-hunk cache avoids re-decompression.
+            // CHDSharp 1.7.3's background read-ahead intermittently returns corrupt hunks under
+            // concurrent load (Chderrinvaliddata/Chderrdecompressionerror), so it stays disabled.
+            chd.ConfigureCache(32);
+            chd.ConfigureReadAhead(0);
 
-        var openError = ChdFile.OpenAsStream(chd, ownsChd: true, out var chdStream);
-        if (openError != ChdError.Chderrnone)
-        {
-            chd.Dispose();
-            _logger.Information("Could not open CHD image for filesystem validation: {Error}",
-                openError.GetMessage());
-            return IsChdUnavailable(openError)
-                ? IntegrityOutcome.Unavailable
-                : IntegrityOutcome.InvalidImage;
-        }
+            var openError = ChdFile.OpenAsStream(chd, ownsChd: true, out var chdStream);
+            if (openError != ChdError.Chderrnone)
+            {
+                chd.Dispose();
+                _logger.Information("Could not open CHD image for filesystem validation: {Error}",
+                    openError.GetMessage());
+                return IsChdUnavailable(openError)
+                    ? IntegrityOutcome.Unavailable
+                    : IntegrityOutcome.InvalidImage;
+            }
 
-        using var device = new ChdBlockDevice(chdStream);
+            using var device = new ChdBlockDevice(chdStream);
         var audit = XisoReader.AuditXiso(device, fileName, requireOptimizedTag: false);
 
         if (audit.Issues.Count > 0)
@@ -568,9 +632,10 @@ public class XisoIntegrityService : IXisoIntegrityService
                 "Image is not optimized (raw ISO); the optimized tag is written during conversion.");
         }
 
-        _logger.Information("Structure is valid ({FilesChecked} files, {DirsChecked} directories checked).",
-            audit.FilesChecked, audit.DirsChecked);
-        return IntegrityOutcome.Passed;
+            _logger.Information("Structure is valid ({FilesChecked} files, {DirsChecked} directories checked).",
+                audit.FilesChecked, audit.DirsChecked);
+            return IntegrityOutcome.Passed;
+        }
     }
 
     private static bool IsChdUnavailable(ChdError error) =>
@@ -740,7 +805,7 @@ public class XisoIntegrityService : IXisoIntegrityService
 
         try
         {
-            using var stream = XisoReader.OpenImageStream(isoPath);
+            using var stream = XisoReader.OpenImageStream(isoPath, FileShare.ReadWrite);
             var buffer = ArrayPool<byte>.Shared.Rent(4 * 1024 * 1024); // 4MB chunks
             try
             {

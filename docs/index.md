@@ -13,7 +13,7 @@ Welcome to the official documentation for **XISO Studio** — a high-performance
 - **Repository:** <https://github.com/purelogiccode/XISOStudio>
 - **Website:** <https://www.purelogiccode.com>
 - **License:** GNU General Public License v3.0
-- **Current version:** 3.3.5 (December 2026) - see the [Release Notes](Release-Notes.md#335)
+- **Current version:** 3.3.6 (December 2026) - see the [Release Notes](Release-Notes.md#336)
 - **Platform:** Windows x64/ARM64, Linux x64/ARM64, and macOS Apple Silicon, .NET 11.0 Runtime
 
 ---
@@ -82,7 +82,7 @@ Whether you are managing a large collection of game backups, preparing files for
 1. **Download** the package for your platform from the [Releases](https://github.com/purelogiccode/XISOStudio/releases) page: Windows ZIP or MSI, Linux AppImage or tar.gz, or the macOS DMG. The ZIP/tar.gz packages are portable; the MSI and DMG add desktop installation.
 2. **Launch** `XISOStudio.exe` on Windows or `./XISOStudio` on Linux/macOS (requires the [.NET 11.0 Runtime](https://dotnet.microsoft.com/download/dotnet/11.0)).
 3. On the **Convert** tab, select an **input folder** containing your ISO files and an **output folder** for the converted XISOs.
-4. Optionally enable **Skip $SystemUpdate** and **Check output integrity**; **Apply XBE media-enable patch** is checked by default for extract-xiso-compatible output (uncheck it for byte-identical archival copies). Click **Start Conversion** and monitor progress in real time.
+4. Optionally enable **Skip $SystemUpdate**; **Check integrity of the output file** is enabled by default. **Apply XBE media-enable patch** is also checked by default for extract-xiso-compatible output (uncheck it for byte-identical archival copies). Click **Start Conversion** and monitor progress in real time.
 
 ---
 

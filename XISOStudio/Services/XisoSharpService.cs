@@ -245,7 +245,8 @@ public class XisoSharpService : IXisoSharpService
             // The validator compares two sector images; an STFS source is not one. The
             // output XISO was already audited above, so skip the source-tree comparison.
             if (checkIntegrity && !isStfsPackage &&
-                !ValidateConversionOutput(inputFile, resultPath, fileName, systemUpdateRemoved: false))
+                !ValidateConversionOutput(inputFile, resultPath, fileName, systemUpdateRemoved: false,
+                    applyMediaPatch))
             {
                 DeletePartialOutput(resultPath);
                 return FileProcessingStatus.Failed;
@@ -347,10 +348,11 @@ public class XisoSharpService : IXisoSharpService
     }
 
     /// <summary>
-    ///     Repacks an image with the <c>$SystemUpdate</c> folder removed. XISOSharp 1.4.1's
-    ///     <c>XisoReader.Rewrite</c> filters the folder's contents but leaves the folder entry
-    ///     itself in the output, so the image is extracted to a temporary directory and packed
-    ///     from there (both steps honor <c>Logger.RemoveSystemUpdate</c>).
+    ///     Repacks an image with the <c>$SystemUpdate</c> folder removed. XISOSharp's own filter
+    ///     matches <c>$SystemUpdate</c> as a substring (so it can remove unrelated folders such
+    ///     as <c>$SystemUpdateBackup</c>) and Rewrite leaves the folder entry behind. Extract
+    ///     without the library filter, remove only directories named exactly <c>$SystemUpdate</c>,
+    ///     then repack so only the intended folder is omitted.
     /// </summary>
     /// <param name="inputFile">Path of the source image to repack.</param>
     /// <param name="outputPath">Full path of the converted output file.</param>
@@ -366,7 +368,7 @@ public class XisoSharpService : IXisoSharpService
         var fileName = Path.GetFileName(inputFile);
         string? tempDir = null;
 
-        using var libraryScope = XisoLibraryScope.Enter(removeSystemUpdate: true, mediaEnable: applyMediaPatch);
+        using var libraryScope = XisoLibraryScope.Enter(removeSystemUpdate: false, mediaEnable: applyMediaPatch);
         try
         {
             // No fallback to the default temp path: ResolveTempDirectory only throws when no
@@ -387,6 +389,8 @@ public class XisoSharpService : IXisoSharpService
                     fileName, extractResult);
                 return FileProcessingStatus.Failed;
             }
+
+            RemoveExactSystemUpdateDirectories(tempDir);
 
             var packResult = XisoWriter.PackFromDirectory(tempDir, outputPath, excludePatterns: null,
                 progressCallback: null, token, CreateRewriteProgressAdapter(progress));
@@ -430,7 +434,8 @@ public class XisoSharpService : IXisoSharpService
                 audit.FilesChecked, audit.DirsChecked);
         }
 
-        if (checkIntegrity && !ValidateConversionOutput(inputFile, outputPath, fileName, systemUpdateRemoved: true))
+        if (checkIntegrity && !ValidateConversionOutput(inputFile, outputPath, fileName, systemUpdateRemoved: true,
+                applyMediaPatch))
         {
             DeletePartialOutput(outputPath);
             return FileProcessingStatus.Failed;
@@ -438,6 +443,36 @@ public class XisoSharpService : IXisoSharpService
 
         _logger.Information("Successfully converted '{FileName}' to XISO format.", fileName);
         return FileProcessingStatus.Converted;
+    }
+
+    /// <summary>
+    /// Removes every extracted directory whose name is exactly <c>$SystemUpdate</c> (any depth,
+    /// case-insensitive) before repacking. Unlike XISOSharp's substring filter, this leaves
+    /// sibling folders such as <c>$SystemUpdateBackup</c> untouched.
+    /// </summary>
+    /// <param name="extractionRoot">Directory containing the unpacked image tree.</param>
+    private void RemoveExactSystemUpdateDirectories(string extractionRoot)
+    {
+        var directories = Directory
+            .EnumerateDirectories(extractionRoot, "*", SearchOption.AllDirectories)
+            .Where(static directory => Path.GetFileName(directory)
+                .Equals("$SystemUpdate", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(static directory => directory.Length)
+            .ToList();
+
+        foreach (var directory in directories)
+        {
+            if (!Directory.Exists(directory)) continue;
+
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.Debug(ex, "Could not remove extracted $SystemUpdate folder '{Directory}'", directory);
+            }
+        }
     }
 
     /// <summary>
@@ -574,7 +609,8 @@ public class XisoSharpService : IXisoSharpService
                 }
 
                 if (checkIntegrity &&
-                    !ValidateConversionOutput(inputFile, outputPath, fileName, skipSystemUpdate))
+                    !ValidateConversionOutput(inputFile, outputPath, fileName, skipSystemUpdate,
+                        applyMediaPatch))
                 {
                     DeletePartialOutput(outputPath);
                     return FileProcessingStatus.Failed;
@@ -585,10 +621,11 @@ public class XisoSharpService : IXisoSharpService
             }
 
             // ZAR streams the game-partition tree straight from the source image, which does
-            // not apply the XBE media-enable patch. When patching is requested, prepare a
-            // temporary patched optimized XISO first and stream that instead.
+            // not apply the XBE media-enable patch and removes only a root-level $SystemUpdate
+            // folder. When patching or exact $SystemUpdate filtering is requested, prepare a
+            // temporary optimized XISO first so the result is independent of the patch option.
             var sourceForZar = inputFile;
-            if (applyMediaPatch && !sourceRewritten)
+            if ((applyMediaPatch || skipSystemUpdate) && !sourceRewritten)
             {
                 tempDir = PathHelper.ResolveTempDirectory(new FileInfo(inputFile).Length,
                     "XISOStudio_Zar", _diskMonitorService);
@@ -626,14 +663,13 @@ public class XisoSharpService : IXisoSharpService
             if (checkIntegrity && !AuditSourceImage(sourceForZar, fileName)) return FileProcessingStatus.Failed;
 
             var partitionOffset = GetGamePartitionOffset(sourceForZar);
-            bool removeUpdateFromZar = skipSystemUpdate && !applyMediaPatch;
             progress.Report(new BatchOperationProgress { StatusText = "Packing to ZAR..." });
 
             bool zarResult;
             using (var isoStream = new FileStream(sourceForZar, FileMode.Open, FileAccess.Read, FileShare.Read,
                 65536))
             {
-                zarResult = XisoZarchive.CreateZar(isoStream, partitionOffset, outputPath, removeUpdateFromZar,
+                zarResult = XisoZarchive.CreateZar(isoStream, partitionOffset, outputPath, removeUpdate: false,
                     true, token, null, CreateZarProgressAdapter(progress));
             }
 
@@ -656,7 +692,8 @@ public class XisoSharpService : IXisoSharpService
                 return FileProcessingStatus.Failed;
             }
 
-            if (checkIntegrity && !ValidateConversionOutput(inputFile, outputPath, fileName, skipSystemUpdate))
+            if (checkIntegrity && !ValidateConversionOutput(inputFile, outputPath, fileName, skipSystemUpdate,
+                    applyMediaPatch))
             {
                 DeletePartialOutput(outputPath);
                 return FileProcessingStatus.Failed;
@@ -826,9 +863,10 @@ public class XisoSharpService : IXisoSharpService
     /// <param name="outputPath">Path of the converted image.</param>
     /// <param name="fileName">File name used in log messages.</param>
     /// <param name="systemUpdateRemoved">Whether the output intentionally omits <c>$SystemUpdate</c>.</param>
+    /// <param name="applyMediaPatch">Whether the exact <c>.xbe</c> media-enable patch is expected.</param>
     /// <returns><c>true</c> when the output matches the source; otherwise <c>false</c>.</returns>
     private bool ValidateConversionOutput(string sourcePath, string outputPath, string fileName,
-        bool systemUpdateRemoved)
+        bool systemUpdateRemoved, bool applyMediaPatch)
     {
         _logger.Information("Validating the converted file against the source...");
 
@@ -836,7 +874,8 @@ public class XisoSharpService : IXisoSharpService
         try
         {
             result = _conversionValidationService.ValidateConversion(sourcePath, outputPath,
-                verifyChecksums: true, ignoreSystemUpdate: systemUpdateRemoved);
+                verifyChecksums: true, ignoreSystemUpdate: systemUpdateRemoved,
+                allowMediaPatch: applyMediaPatch);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException
                                        or UnauthorizedAccessException or ArgumentException)

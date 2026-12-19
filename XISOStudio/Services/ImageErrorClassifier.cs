@@ -36,13 +36,49 @@ public static class ImageErrorClassifier
     /// <returns><c>true</c> when the error indicates an invalid input image; otherwise <c>false</c>.</returns>
     public static bool IsInvalidImageError(Exception exception)
     {
-        if (exception is InvalidDataException or EndOfStreamException) return true;
+        foreach (var current in EnumerateExceptionChain(exception))
+        {
+            if (current is InvalidDataException or EndOfStreamException) return true;
 
-        if (HasAnyTypeName(exception, InvalidImageExceptionTypeNames)) return true;
+            if (HasAnyTypeName(current, InvalidImageExceptionTypeNames)) return true;
 
-        return exception is IOException ioException &&
-               (ioException.Message.StartsWith("Read error", StringComparison.OrdinalIgnoreCase) ||
-                ioException.Message.StartsWith("CCI read failed", StringComparison.OrdinalIgnoreCase));
+            if (current is IOException ioException &&
+                (ioException.Message.StartsWith("Read error", StringComparison.OrdinalIgnoreCase) ||
+                 ioException.Message.StartsWith("CCI read failed", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Enumerates an exception and all of its inner exceptions, flattening aggregate exceptions
+    /// so wrapped library and host I/O failures are classified consistently.
+    /// </summary>
+    /// <param name="exception">Exception whose chain is enumerated.</param>
+    /// <returns>Every exception in the chain.</returns>
+    internal static IEnumerable<Exception> EnumerateExceptionChain(Exception exception)
+    {
+        var pending = new Stack<Exception>();
+        pending.Push(exception);
+        while (pending.Count > 0)
+        {
+            var current = pending.Pop();
+            yield return current;
+            if (current is AggregateException aggregate)
+            {
+                foreach (var inner in aggregate.InnerExceptions)
+                {
+                    pending.Push(inner);
+                }
+            }
+            else if (current.InnerException is not null)
+            {
+                pending.Push(current.InnerException);
+            }
+        }
     }
 
     /// <summary>
@@ -73,9 +109,13 @@ public static class ImageErrorClassifier
         // Library wrappers such as XISOSharp's ExtractFileException carry the OS-level
         // IOException as their inner exception. Walk the chain instead of looking only at
         // the outermost type, otherwise disk-full writes are logged as application defects.
-        for (var current = exception; current is not null; current = current.InnerException)
+        foreach (var current in EnumerateExceptionChain(exception))
         {
-            if (current is IOException or UnauthorizedAccessException or NotSupportedException) return true;
+            if (current is IOException or UnauthorizedAccessException or NotSupportedException
+                or PathTooLongException or ArgumentException and not ArgumentNullException)
+            {
+                return true;
+            }
         }
 
         return false;
@@ -91,8 +131,16 @@ public static class ImageErrorClassifier
     /// <returns><c>true</c> when the exception reports a CCI host I/O failure; otherwise <c>false</c>.</returns>
     public static bool IsCciIoError(Exception exception)
     {
-        return exception is IOException &&
-               exception.Message.StartsWith("CCI I/O error for", StringComparison.OrdinalIgnoreCase);
+        foreach (var current in EnumerateExceptionChain(exception))
+        {
+            if (current is IOException &&
+                current.Message.StartsWith("CCI I/O error for", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

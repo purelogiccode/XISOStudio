@@ -9,7 +9,7 @@ namespace XISOStudio.Services;
 /// Compares a converted image against its source through <see cref="XisoValidator"/> and
 /// applies the application's deliberate transformations: a removed <c>$SystemUpdate</c>
 /// folder must not count as a missing-file failure, and the exact <c>.xbe</c> media-enable
-/// patch is accepted while the active <see cref="XisoLibraryScope"/> enables it.
+/// patch is accepted only when the caller explicitly enables it for this validation.
 /// </summary>
 public sealed class ConversionValidationService : IConversionValidationService
 {
@@ -29,9 +29,15 @@ public sealed class ConversionValidationService : IConversionValidationService
 
     /// <inheritdoc/>
     public ValidationResult ValidateConversion(string sourcePath, string outputPath, bool verifyChecksums,
-        bool ignoreSystemUpdate = false)
+        bool ignoreSystemUpdate = false, bool allowMediaPatch = false)
     {
-        var result = XisoValidator.ValidateConversion(sourcePath, outputPath, verifyChecksums);
+        ValidationResult result;
+        // XISOSharp reads Logger.MediaEnable as ambient static state. Enter an explicit scope so
+        // validation never inherits XISOSharp's default-true setting from an unrelated caller.
+        using (XisoLibraryScope.Enter(mediaEnable: allowMediaPatch))
+        {
+            result = XisoValidator.ValidateConversion(sourcePath, outputPath, verifyChecksums);
+        }
 
         if (!ignoreSystemUpdate || result.Passed) return result;
 
