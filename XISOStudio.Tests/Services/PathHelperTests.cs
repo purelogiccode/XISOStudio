@@ -349,12 +349,15 @@ public class PathHelperTests
     }
 
     [Theory]
-    [InlineData(0x20, "The process cannot access the file because it is being used by another process.")]
-    [InlineData(0x21, "The process cannot access the file because another process has locked a portion of the file.")]
-    public void IsFileInUseErrorWithWin32ErrorCodeReturnsTrue(int hresult, string message)
+    [InlineData(0x20)]
+    [InlineData(0x21)]
+    public void IsFileInUseErrorWithWin32ErrorCodeMatchesOnWindowsOnly(int hresult)
     {
-        var ex = new IOException(message, unchecked((int)(0x80070000u | (uint)hresult)));
-        Assert.True(PathHelper.IsFileInUseError(ex));
+        // ERROR_SHARING_VIOLATION/ERROR_LOCK_VIOLATION are Win32 codes. On Unix the low
+        // HResult word can be an errno value (EPIPE is also 0x20), so the code alone must
+        // not classify the error there.
+        var ex = new IOException("file failure", unchecked((int)(0x80070000u | (uint)hresult)));
+        Assert.Equal(OperatingSystem.IsWindows(), PathHelper.IsFileInUseError(ex));
     }
 
     [Theory]

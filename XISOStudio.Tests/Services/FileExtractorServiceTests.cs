@@ -227,12 +227,14 @@ public class FileExtractorServiceTests : IDisposable
     #region Transient Error Detection Tests
 
     [Theory]
-    [InlineData(0x20, "The process cannot access the file because it is being used by another process.")]
-    [InlineData(0x21, "The process cannot access the file because another process has locked a portion of the file.")]
-    public void IsTransientIoErrorSharingAndLockViolationsReturnTrue(int hresult, string message)
+    [InlineData(0x20)]
+    [InlineData(0x21)]
+    public void IsTransientIoErrorSharingAndLockViolationsMatchOnWindowsOnly(int hresult)
     {
-        var ex = new IOException(message, unchecked((int)(0x80070000u | (uint)hresult)));
-        Assert.True(FileExtractorService.IsTransientIoError(ex));
+        // ERROR_SHARING_VIOLATION/ERROR_LOCK_VIOLATION are Win32 codes; Unix errno values
+        // can share the same low word, so code-only classification is Windows-specific.
+        var ex = new IOException("file failure", unchecked((int)(0x80070000u | (uint)hresult)));
+        Assert.Equal(OperatingSystem.IsWindows(), FileExtractorService.IsTransientIoError(ex));
     }
 
     [Fact]
