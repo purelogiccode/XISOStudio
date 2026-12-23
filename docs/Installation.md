@@ -79,6 +79,7 @@ The portable packages contain:
 |:---|:---|
 | `XISOStudio` / `XISOStudio.exe` | The main application — a single framework-dependent executable with all conversion engines and the Avalonia/Skia rendering libraries bundled (the native libraries are extracted to a temporary folder on first run) |
 | `7za.exe` or `7za_arm64.exe` | Windows: the matching bundled 7-Zip CLI fallback. A system 7-Zip installation is auto-detected as well |
+| `chdman.exe` or `chdman_arm64.exe` | Windows: the matching bundled MAME `chdman` executable used as the primary CHD encoder. CHDSharp is the fallback; Linux/macOS use CHDSharp only |
 | `7zz_linux_x64` / `7zz_linux_arm64` | Linux: the matching bundled 7-Zip CLI fallback. A system `7z` on `PATH` is used as a further fallback |
 | `7zz_osx` | macOS: the bundled 7-Zip CLI fallback (universal build) |
 | `7-Zip-License.txt` | License of the bundled 7-Zip binaries (LGPL + unRAR restriction) |

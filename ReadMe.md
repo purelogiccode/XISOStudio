@@ -59,7 +59,7 @@ A high-performance, cross-platform desktop utility for the Xbox preservation and
 
 ## Overview
 
-**XISO Studio** streamlines the process of converting standard Xbox and Xbox 360 ISOs into the optimized, trimmed **XISO** format (or compressed ZAR, CSO, CCI, and CHD images). Encoding and decoding is delegated to the **[XISOSharp](https://github.com/purelogiccode/XISOSharp)** library, which repacks the XDVDFS game partition, and to **[CHDSharp](https://github.com/purelogiccode/CHDSharp)** for CHD compression, delivering superior performance and modern features like real-time disk write monitoring.
+**XISO Studio** streamlines the process of converting standard Xbox and Xbox 360 ISOs into the optimized, trimmed **XISO** format (or compressed ZAR, CSO, CCI, and CHD images). Encoding and decoding is delegated to the **[XISOSharp](https://github.com/purelogiccode/XISOSharp)** library, which repacks the XDVDFS game partition, and to **[CHDSharp](https://github.com/purelogiccode/CHDSharp)** for CHD decoding/verification and Linux/macOS CHD compression; Windows primarily uses the bundled MAME `chdman` executable as its faster CHD encoder with CHDSharp as the fallback, delivering superior performance and modern features like real-time disk write monitoring.
 
 Whether you're managing a large collection of Xbox game backups or verifying the integrity of your dumps, this application provides a user-friendly interface with powerful batch processing capabilities.
 
@@ -251,11 +251,11 @@ Read the full [What's New](WhatsNew.md) or browse the [Release Notes](docs/Relea
 ## Key Features
 
 ### 🔄 Batch Conversion
-- **In-Process Engine**: All conversion is performed in-process by [XISOSharp](https://github.com/purelogiccode/XISOSharp) for XISO/ZAR/CSO/CCI and by [CHDSharp](https://github.com/purelogiccode/CHDSharp) for CHD - no external conversion binaries required
+- **Conversion Engines**: All conversion is performed in-process by [XISOSharp](https://github.com/purelogiccode/XISOSharp) for XISO/ZAR/CSO/CCI and by [CHDSharp](https://github.com/purelogiccode/CHDSharp) for CHD decoding/verification and Linux/macOS CHD encoding. Windows bundles MAME `chdman` as the primary CHD encoder (faster) and falls back to CHDSharp if needed
 - **Output Formats**: Optimized **XISO** (`.iso`), **ZAR** (`.zar`, ZArchive/zstd - Xenia canary loads it directly), **CSO** (`.cso`, CISO v2/LZ4), **CCI** (`.cci`, single file), or **CHD** (`.chd`, CHD v5 with the chdman `createdvd` preset) - selected per batch on the Convert tab
 - **Decompression**: Turn CSO, CCI, ZAR, Xbox DVD CHD and GOD/SVOD images back into plain ISO files, with optional output audit and safe source deletion
 - **Smart Processing**: Removes video partitions and padding, converting Redump ISOs to playable XISO format
-- **Archive Support**: Process `.zip`, `.7z`, and `.rar` files directly with high-performance extraction via SharpCompress, with an automatic 7-Zip CLI fallback for any archive the built-in extractor cannot open or decompress
+- **Archive Support**: Process `.zip`, `.7z`, and `.rar` files directly with high-performance extraction via SharpCompress; if internal extraction fails for any archive format, partial output is cleared and the bundled 7-Zip CLI retries automatically
 - **Encrypted Archive Detection**: Automatically detects password-protected archives and provides clear guidance for manual extraction, preventing cryptic extraction failures
 - **System Update Removal**: Option to skip folders named exactly `$SystemUpdate` for additional space savings (similarly named folders are preserved)
 - **XBE Media-Enable Patch**: Extract-xiso-compatible checkbox (on by default) that changes the final byte (`7D` -> `EB`) of each matching occurrence of the exact media-check pattern in `.xbe` files so games can run from HDD on modded/softmod Xbox; `.xex` files and non-matching/already-patched `.xbe` files are untouched. Emulators do not need it; uncheck for byte-identical output. Applies to every output format, and integrity validation accepts the exact intentional patch while enabled.
@@ -359,7 +359,7 @@ your installation it offers to download and install the update:
 
 ## Conversion Engine
 
-All conversion is performed by the **[XISOSharp](https://github.com/purelogiccode/XISOSharp)** library, with CHD output encoded by **[CHDSharp](https://github.com/purelogiccode/CHDSharp)**:
+All conversion is performed by the **[XISOSharp](https://github.com/purelogiccode/XISOSharp)** library, with CHD output encoded by **[CHDSharp](https://github.com/purelogiccode/CHDSharp)** on Linux/macOS and by the bundled MAME `chdman` executable on Windows (with CHDSharp as fallback):
 
 - **Approach**: Repack — reads the XDVDFS game partition and writes a new optimized XISO with files packed tightly together
 - **Output Size**: Smallest — video partition, padding, and inter-file gaps are removed
@@ -441,7 +441,7 @@ For a deep dive into the XDVDFS format, binary file structures, and the conversi
 - **Network Resilience**: Full support for UNC paths and mapped network drives with automatic retry logic for transient network failures
 - **Cloud-Aware Retry**: Automatic retries with exponential backoff for cloud-synced files (OneDrive, etc.)
 - **Encrypted Archive Handling**: Gracefully detects password-protected and encrypted archives, providing clear user guidance instead of cryptic errors
-- **Process Isolation**: The 7-Zip CLI fallback for archive extraction runs in an isolated process with cancellation support
+- **Process Isolation**: The 7-Zip CLI archive fallback and Windows `chdman` CHD encoder run as isolated child processes with cancellation support
 - **Verified Automatic Updates**: Release packages are downloaded over HTTPS and checked against the published `SHA256SUMS.txt`; a detached helper waits for the app to exit, replaces the files and restarts, or offers the release page when in-place updating is unavailable
 
 ---
@@ -453,10 +453,11 @@ For a deep dive into the XDVDFS format, binary file structures, and the conversi
 - **[CCISharp](https://github.com/purelogiccode/CCISharp)** - CCI/CCIM container reader used for CCI validation and integrity testing
 - **[ZArchiveSharp](https://github.com/purelogiccode/ZArchiveSharp)** - ZArchive/zstd compression library used for ZAR output and reading
 - **[StfsSharp](https://github.com/purelogiccode/STFSSharp)** - Xbox 360 STFS/GOD reader used for SVOD fragment mapping, XContent title metadata, STFS package exploration/extraction and SHA-1 hash-tree validation
-- **[CHDSharp](https://github.com/purelogiccode/CHDSharp)** - CHD (Compressed Hunks of Data) reading, verification, and creation, used for CHD output and Xbox CHD testing/exploration
+- **[CHDSharp](https://github.com/purelogiccode/CHDSharp)** - CHD (Compressed Hunks of Data) reading, verification, and creation, used for CHD decoding/verification, Linux/macOS CHD output, Windows fallback encoding, and Xbox CHD testing/exploration
+- **[MAME chdman](https://www.mamedev.org/)** - Bundled Windows `chdman` executable used as the primary CHD encoder
 - **[Serilog](https://serilog.net/)** - Structured logging pipeline (log viewer, rolling file log, and bug report sinks)
 - **[SharpCompress](https://github.com/adamhathcock/sharpcompress)** - High-performance archive extraction
-- **[7-Zip](https://7-zip.org/)** - Bundled console fallback used when SharpCompress cannot extract an archive
+- **[7-Zip](https://7-zip.org/)** - Bundled console fallback used when SharpCompress cannot extract an archive (any format, not only `.7z`)
 
 ---
 

@@ -75,13 +75,13 @@ Once an input folder is chosen, the **Select Files to Convert** list is filled w
 
 ### 3. Conversion Engine
 
-All conversion is performed in-process by the **[XISOSharp](https://github.com/purelogiccode/XISOSharp)** library, with **[CHDSharp](https://github.com/purelogiccode/CHDSharp)** handling CHD encoding — there is no external tool. Choose the **Output Format** in the Options panel:
+All conversion is performed in-process by the **[XISOSharp](https://github.com/purelogiccode/XISOSharp)** library, with **[CHDSharp](https://github.com/purelogiccode/CHDSharp)** handling CHD encoding on Linux/macOS and as the fallback on Windows. Windows uses the bundled MAME `chdman` executable as the faster primary CHD encoder. Choose the **Output Format** in the Options panel:
 
 - **XISO** (default) - tightly packed, optimized XISO (`.iso`); images that already carry the optimized tag are skipped automatically unless **Skip $SystemUpdate** is enabled or **Apply XBE media-enable patch** is checked (with the patch enabled by default, already-optimized images are rewritten so qualifying `.xbe` files can be patched; uncheck it to allow skipping).
 - **ZAR** — ZArchive (`.zar`, zstd) for direct use in Xenia canary.
 - **CSO** — compressed ISO (`.cso`, CISO v2/LZ4), compatible with the xdvdfs ecosystem.
 - **CCI** — CCI/CCIM (`.cci`, LZ4 level 9 by default), written as a single file.
-- **CHD** — Compressed Hunks of Data (`.chd`, CHD v5) with the chdman `createdvd` preset (4096-byte hunks, 2048-byte units, `lzma,zlib,huff,flac`).
+- **CHD** — Compressed Hunks of Data (`.chd`, CHD v5) with the chdman `createdvd` preset (4096-byte hunks, 2048-byte units, `lzma,zlib,huff,flac`), encoded by bundled `chdman` on Windows (CHDSharp fallback) and by CHDSharp on Linux/macOS.
 
 See the [Conversion Methods](Conversion-Methods.md) page for details.
 
@@ -107,7 +107,7 @@ See the [Conversion Methods](Conversion-Methods.md) page for details.
 
 The orchestrator decides per input file:
 
-1. **`.iso` / `.xiso` / `.img` / STFS package** - converted with the XISOSharp engine (or CHDSharp for CHD) into the selected output format (`.iso`, `.zar`, `.cso`, `.cci`, or `.chd`).
+1. **`.iso` / `.xiso` / `.img` / STFS package** - converted with the XISOSharp engine (or CHDSharp, with bundled chdman as the Windows primary for CHD) into the selected output format (`.iso`, `.zar`, `.cso`, `.cci`, or `.chd`).
 2. **`.zip` / `.7z` / `.rar`** - extracted to a temporary folder (with automatic drive fallback if the temp drive is short on space), and **every ISO inside is converted**, then temporaries are cleaned up. A single-image archive names its output after the archive rather than the (often cryptic) internal image name; multi-image archives keep the entry names so each disc stays distinct. Entries that are skipped (non-ISO images, unsafe paths) are reported in the log.
    - Password-protected/encrypted archives are detected and **skipped with a clear message** instead of a cryptic failure.
    - With **Delete original files after successful conversion** enabled, an archive is kept whenever an entry was skipped or an image was not converted.

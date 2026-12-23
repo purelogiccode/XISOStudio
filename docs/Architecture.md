@@ -31,7 +31,7 @@ CSharp_XISOStudio.sln
 │       ├── OrchestratorService.cs       Batch pipeline coordination
 │       ├── SupportedFiles.cs            Extension filters shared by the UI lists and folder scans
 │       ├── XisoSharpService.cs          XISO/ZAR/CSO/CCI conversion via the XISOSharp library
-│       ├── ChdService.cs                CHD conversion via the CHDSharp library
+│       ├── ChdService.cs                CHD conversion via chdman (Windows) with CHDSharp fallback
 │       ├── ImageConversionService.cs    CSO/CCI/ZAR/CHD/GOD decompression back to plain ISO
 │       ├── ConversionValidationService.cs  Source-vs-output tree/size/SHA-256 comparison
 │       ├── XisoLibraryScope.cs          Serializes XISOSharp writes and applies the configured .xbe media-enable patch
@@ -64,7 +64,7 @@ CSharp_XISOStudio.sln
 └── XISOStudio.Tests/         xUnit + Moq test suite
 ```
 
-The bundled 7-Zip CLI fallback (`7za.exe`/`7za_arm64.exe` on Windows, `7zz_linux_x64`/`7zz_linux_arm64` on Linux, `7zz_osx` on macOS) is copied next to the executable and invoked as an isolated child process when SharpCompress cannot open or decompress an archive. Since 3.1.1 the fallback covers every archive format (not only `.7z`), and `ArchiveErrorClassifier` recognises SharpCompress format, header, deflate, and LZMA parameter failures (including valid 7z archives with LZMA2 dictionaries larger than SharpCompress supports) as user input so they are logged at Information instead of being uploaded as bug reports. A system `7z` on `PATH` is used as a further fallback. All XISO and CHD encoding/decoding is performed in-process by the `XISOSharp` and `CHDSharp` NuGet packages, and all image libraries are pure managed code with no native dependencies.
+The bundled 7-Zip CLI fallback (`7za.exe`/`7za_arm64.exe` on Windows, `7zz_linux_x64`/`7zz_linux_arm64` on Linux, `7zz_osx` on macOS) is copied next to the executable and invoked as an isolated child process when internal SharpCompress extraction fails for any archive format (`.zip`, `.7z`, `.rar`, `.tar`, `.gz`, and others). Partial output from the failed attempt is cleared first, and `ArchiveErrorClassifier` recognises SharpCompress format, header, deflate, and LZMA parameter failures (including valid 7z archives with LZMA2 dictionaries larger than SharpCompress supports) as user input so they are logged at Information instead of being uploaded as bug reports. A system `7z` on `PATH` is used as a further fallback. Windows also bundles `chdman.exe`/`chdman_arm64.exe`, which `ChdService` runs as the primary CHD encoder; if it fails or produces an invalid CHD, the in-process `CHDSharp` encoder is used as the fallback. Linux and macOS always use `CHDSharp` for CHD encoding. All other XISO/ZAR/CSO/CCI/CHD encoding/decoding is performed in-process by the `XISOSharp`, `ZArchiveSharp`, `CCISharp`, `StfsSharp` and `CHDSharp` NuGet packages, and all image libraries are pure managed code with no native dependencies.
 
 ## Dependency Injection
 
@@ -76,7 +76,7 @@ The bundled 7-Zip CLI fallback (`7za.exe`/`7za_arm64.exe` on Windows, `7zz_linux
 | `IDiskMonitorService` | Singleton | Drive throughput counters (Windows performance counters; `N/A` on Linux/macOS) and free-space queries |
 | `IOrchestratorService` | Singleton | Batch pipeline: per-file dispatch for the selected files, progress, cancellation |
 | `IXisoSharpService` | Singleton | XISO/ZAR/CSO/CCI conversion via the XISOSharp library |
-| `IChdService` | Singleton | CHD conversion via the CHDSharp library (rewrites non-optimized inputs through `IXisoSharpService`, then encodes and verifies) |
+| `IChdService` | Singleton | CHD conversion via bundled chdman on Windows with CHDSharp fallback, or CHDSharp only on Linux/macOS (rewrites non-optimized inputs through `IXisoSharpService`, then encodes and verifies) |
 | `IImageConversionService` | Singleton | CSO/CCI/ZAR/CHD/GOD decompression back to plain ISO (Decompress view) |
 | `IConversionValidationService` | Singleton | Compares each converted output with its source (paths, sizes, per-file SHA-256; ignores a deliberate `$SystemUpdate` removal and accepts the exact deterministic `.xbe` media-enable patch only when explicitly enabled for that validation) |
 | `IImageHashService` | Singleton | Whole-image CRC-32/MD5/SHA-1/SHA-256/SHA3-256, xdvdfs tree hash and per-file sidecars (ISO/ZAR/STFS tree hashes) |
@@ -104,7 +104,7 @@ MainWindow (Convert tab)
          ├─ for each selected file:
           │    ├─ .zip/.7z/.rar ──► FileExtractorService ──► temp ISO ──► convert ──► cleanup
           │    └─ .iso/.xiso/.img ──► XisoSharpService (in-process: XISO / ZAR / CSO / CCI)
-          │                             or ChdService (CHDSharp CHD encode + deep verify)
+          │                             or ChdService (chdman on Windows with CHDSharp fallback + deep verify)
          ├─ after each file: optional integrity check, optional original deletion,
          │   file moves (retry-aware), progress + stats updates
          └─ final summary (success/fail/skip counts, elapsed time)
@@ -118,9 +118,11 @@ the game-partition tree via `XisoZarchive.CreateZar` (Redump partition offsets d
 `CisoWriter.CompressToCso` (CISO v2/LZ4), and CCI reuses the same preparation and calls
 `XisoCci.CompressToCci` (single file, level 9). **CHD** goes to
 `IChdService.ConvertIsoToChdAsync`, which reuses the optimized-XISO rewrite for non-optimized
-inputs and then calls `ChdEncoder.EncodeRaw` (CHDSharp) with the chdman `createdvd` preset
-(4096-byte hunks, 2048-byte units, `lzma,zlib,huff,flac`, `DVD ` metadata), followed by a
-header check and - when output integrity is enabled - a full `Chd.CheckFile` deep verification.
+inputs and then encodes the DVD CHD with the chdman `createdvd` preset (4096-byte hunks,
+2048-byte units, `lzma,zlib,huff,flac`, `DVD ` metadata): on Windows the bundled `chdman`
+executable is the primary encoder and `ChdEncoder.EncodeRaw` (CHDSharp) is the fallback; on Linux
+and macOS CHDSharp is the only encoder. The output is followed by a header check and - when output
+integrity is enabled - a full `Chd.CheckFile` deep verification.
 
 `XisoLibraryScope` applies the selected `$SystemUpdate` filter and `.xbe` media-enable setting
 around XISOSharp calls, so writes and validation see the same configuration. XISOSharp 2.2.1's

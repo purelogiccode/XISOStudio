@@ -74,9 +74,10 @@ change as the code.
   - Linux: `XISOStudio-<MAJOR.MINOR.PATCH>-<rid>.tar.gz` and `.AppImage` for `linux-x64` and
     `linux-arm64`.
   - macOS: `XISOStudio-<MAJOR.MINOR.PATCH>-macos-arm64.dmg` for Apple Silicon only.
-- Windows ZIPs contain the executable, the matching `7za.exe`/`7za_arm64.exe`, `7-Zip-License.txt`,
-  `ReadMe.md`, `WhatsNew.md`, and `LICENSE.txt` at the root. MSIs install the same files into
-  `Program Files\XISO Studio` with Start Menu/desktop shortcuts and an uninstaller.
+- Windows ZIPs contain the executable, the matching `7za.exe`/`7za_arm64.exe`, the matching
+  `chdman.exe`/`chdman_arm64.exe`, `7-Zip-License.txt`, `ReadMe.md`, `WhatsNew.md`, and `LICENSE.txt`
+  at the root. MSIs install the same files into `Program Files\XISO Studio` with Start Menu/desktop
+  shortcuts and an uninstaller.
 - Linux tarballs contain one top-level folder with the executable, the matching `7zz_linux_*`, and the
   docs/licenses. AppImages contain an AppDir with `AppRun`, a desktop entry, icon, executable,
   matching `7zz_linux_*`, and docs.

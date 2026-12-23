@@ -49,7 +49,7 @@ This page describes the repository itself: where things live, how releases are m
 │   ├── Models/                            DTOs and enums
 │   ├── Services/                          All business logic
 │   │   ├── XisoSharpService.cs            XISO/ZAR/CSO/CCI conversion via the XISOSharp library
-│   │   ├── ChdService.cs                  CHD conversion via the CHDSharp library
+│   │   ├── ChdService.cs                  CHD conversion via chdman (Windows) with CHDSharp fallback
 │   │   ├── ImageConversionService.cs      CSO/CCI/ZAR/CHD/GOD decompression back to ISO
 │   │   ├── ConversionValidationService.cs Source-vs-output tree/size/SHA-256 comparison
 │   │   ├── ImageHashService.cs            Whole-image and xdvdfs tree checksums
@@ -66,6 +66,7 @@ This page describes the repository itself: where things live, how releases are m
 │   │   ├── StfsImageExplorer.cs           Explorer over XBLA/XBLIG STFS packages via StfsSharp
 │   │   └── XisoImageExplorer.cs           Explorer over ISO/XISO/IMG/CISO/CCI/GOD via XisoImage + title/XBE metadata
 │   ├── 7za*.exe, 7zz_linux_*, 7zz_osx    Bundled 7-Zip CLI fallback (one binary per platform/architecture)
+│   ├── chdman*.exe                       Bundled Windows chdman CHD encoder (primary on Windows; CHDSharp fallback)
 │   └── XISOStudio.csproj
 ├── XISOStudio.Tests/           xUnit + Moq test project
 ├── packaging/                  Windows MSI, Linux AppImage/tar.gz and macOS DMG scripts

@@ -5,7 +5,8 @@ name: Release
 # (or when dispatched with an existing tag).
 #
 # All bundles are framework-dependent and include the bundled 7-Zip CLI plus
-# ReadMe.md, WhatsNew.md, LICENSE.txt and 7-Zip-License.txt.
+# ReadMe.md, WhatsNew.md, LICENSE.txt and 7-Zip-License.txt. Windows bundles also
+# include the matching chdman executable.
 #
 # The same bundles are archived locally under XISOStudio/bin/Release/ (see
 # AGENTS.md); never delete or overwrite files there.
@@ -285,8 +286,9 @@ jobs:
           linux_common="7-Zip-License.txt LICENSE.txt ReadMe.md WhatsNew.md XISOStudio"
           for arch in x64 arm64; do
             sevenzip="7za.exe"; [[ "$arch" == "arm64" ]] && sevenzip="7za_arm64.exe"
+            chdman="chdman.exe"; [[ "$arch" == "arm64" ]] && chdman="chdman_arm64.exe"
             actual="$(unzip -Z1 "artifacts/XISOStudio-${VERSION}-win-${arch}.zip" | sort | tr '\n' ' ' | sed 's/ $//')"
-            wanted="$(printf '%s\n' $win_common $sevenzip | sort | tr '\n' ' ' | sed 's/ $//')"
+            wanted="$(printf '%s\n' $win_common $sevenzip $chdman | sort | tr '\n' ' ' | sed 's/ $//')"
             [[ "$actual" == "$wanted" ]] || { echo "::error::Unexpected contents in win-${arch} zip: $actual"; exit 1; }
           done
           for arch in x64 arm64; do

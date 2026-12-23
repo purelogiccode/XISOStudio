@@ -40,9 +40,11 @@ if ($null -eq $wix) {
 }
 
 $sevenZipFile = if ($Arch -eq 'arm64') { '7za_arm64.exe' } else { '7za.exe' }
+$chdManFile = if ($Arch -eq 'arm64') { 'chdman_arm64.exe' } else { 'chdman.exe' }
 $requiredFiles = @(
     'XISOStudio.exe',
     $sevenZipFile,
+    $chdManFile,
     '7-Zip-License.txt',
     'ReadMe.md',
     'WhatsNew.md',
@@ -79,6 +81,7 @@ try {
         -d Version=$Version `
         -d SourceDir=$stage `
         -d SevenZipFile=$sevenZipFile `
+        -d ChdManFile=$chdManFile `
         -d IconPath=$iconFullPath `
         -pdbtype none `
         -o $msiPath `

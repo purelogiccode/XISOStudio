@@ -8,7 +8,7 @@
 
 ---
 
-All conversion is performed in-process by the **[XISOSharp](https://github.com/purelogiccode/XISOSharp)** library, with **[CHDSharp](https://github.com/purelogiccode/CHDSharp)** handling CHD output. No external conversion binaries are required or bundled. The Convert tab can produce optimized **XISO**, compressed **ZAR**, compressed **CSO**, compressed **CCI**, or compressed **CHD** output from the same packing pipeline. XBLA/XBLIG **STFS packages** are accepted as input and converted through a temporary optimized ISO (extensionless packages included), including CHD output. The **Decompress** tab turns the sector-image containers back into a plain ISO.
+All conversion is performed in-process by the **[XISOSharp](https://github.com/purelogiccode/XISOSharp)** library, with **[CHDSharp](https://github.com/purelogiccode/CHDSharp)** handling CHD decoding/verification and Linux/macOS CHD encoding. On Windows, the bundled MAME `chdman` executable is the primary CHD encoder for speed, with CHDSharp as the fallback. The Convert tab can produce optimized **XISO**, compressed **ZAR**, compressed **CSO**, compressed **CCI**, or compressed **CHD** output from the same packing pipeline. XBLA/XBLIG **STFS packages** are accepted as input and converted through a temporary optimized ISO (extensionless packages included), including CHD output. The **Decompress** tab turns the sector-image containers back into a plain ISO.
 
 ## How It Works
 
@@ -39,7 +39,7 @@ XISOSharp Output:
 ## Features
 
 - **Smallest output size** — files are packed tightly, with video partition and padding removed.
-- **No external tools** — the conversion engines (XISOSharp and CHDSharp) ship inside the application.
+- **Self-contained engines** — the conversion engines (XISOSharp and CHDSharp) ship inside the application; Windows also bundles `chdman` as the primary CHD encoder with CHDSharp as its fallback.
 - **Redump-aware** — automatically detects XGD1/XGD2/XGD3 and hybrid partition offsets.
 - **Already-optimized files are skipped** - images carrying the optimized tag are not converted again for XISO output unless **Skip $SystemUpdate** or **Apply XBE media-enable patch** is enabled. The patch option is checked by default, so already-optimized XISOs are rewritten while it is enabled; uncheck it for skip-if-optimized behavior.
 - **Optional `$SystemUpdate` skipping** for extra space savings - removes folders named exactly `$SystemUpdate` (at any depth) and is honored for already-optimized inputs written as CSO/CCI/CHD or ZAR (they are rewritten through the filter before packing). Similarly named folders such as `$SystemUpdateBackup` are preserved.
@@ -58,7 +58,7 @@ The Convert tab can produce five output formats from the same optimized packing 
 | **ZAR** | `.zar` | ZArchive: the game-partition file tree packed with pure-C# zstd (level 6, 64 KiB blocks, raw fallback for incompressible blocks). Byte-compatible with `zarchive.exe`/xboxkit, and Xenia canary loads it directly. |
 | **CSO** | `.cso` | CISO v2 (LZ4, byte-identical to `xdvdfs compress`), written as a single file. Redump/non-optimized inputs are first repacked to a temporary optimized XISO, then compressed. |
 | **CCI** | `.cci` | CCI/CCIM (library supports LZ4 levels 0-12, including LZ4-HC at 10-12; this app writes level 9), written as a single file. Redump/non-optimized inputs are first repacked to a temporary optimized XISO, then compressed. |
-| **CHD** | `.chd` | CHD v5 (Compressed Hunks of Data) written by CHDSharp with the chdman `createdvd` preset: 4096-byte hunks, 2048-byte units, and the `lzma,zlib,huff,flac` codec list. Redump/non-optimized inputs are first repacked to a temporary optimized XISO, then encoded with the `DVD ` metadata tag; the output is deep-verified against every hunk checksum. |
+| **CHD** | `.chd` | CHD v5 (Compressed Hunks of Data) written with the chdman `createdvd` preset: 4096-byte hunks, 2048-byte units, and the `lzma,zlib,huff,flac` codec list. Windows uses the bundled `chdman` executable as the primary encoder and falls back to CHDSharp; Linux/macOS use CHDSharp only. Redump/non-optimized inputs are first repacked to a temporary optimized XISO, then encoded with the `DVD ` metadata tag; the output is deep-verified against every hunk checksum. |
 
 **Skip $SystemUpdate** applies to all five formats: XISO, CSO, CCI, CHD and ZAR omit folders named
 exactly `$SystemUpdate` (at any depth) during the rewrite/preparation. **Apply XBE media-enable patch**
@@ -100,7 +100,7 @@ part of a split set or GOD/SVOD container) only after a successful decompression
 
 `.zip`, `.7z`, and `.rar` archives are processed transparently:
 
-1. The archive is extracted to a temporary folder (SharpCompress is used first; the bundled 7-Zip CLI handles complex `.7z` archives).
+1. The archive is extracted to a temporary folder (SharpCompress is used first; if internal extraction fails for any format, the partially written output is cleared and the bundled 7-Zip CLI retries).
 2. Every ISO/XISO/IMG inside is converted to the selected output format with XISOSharp/CHDSharp, so multi-disc archives produce one output per disc. A single-image archive is named after the archive instead of the internal image name; non-ISO images and unsafe entries are reported as skipped.
 3. Temporary files are cleaned up.
 

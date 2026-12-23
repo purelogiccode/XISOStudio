@@ -335,7 +335,7 @@ The file is counted as failed and the batch continues with the next entry.
 ## Frequently Asked Questions
 
 **Which conversion engine is used?**
-All conversion is performed by the [XISOSharp](https://github.com/purelogiccode/XISOSharp) library, with CHD output encoded by [CHDSharp](https://github.com/purelogiccode/CHDSharp). See [Conversion Methods](Conversion-Methods.md) for how it works.
+All conversion is performed by the [XISOSharp](https://github.com/purelogiccode/XISOSharp) library, with CHD output encoded by [CHDSharp](https://github.com/purelogiccode/CHDSharp) on Linux/macOS and on Windows as a fallback; Windows primarily uses the bundled MAME `chdman` executable. See [Conversion Methods](Conversion-Methods.md) for how it works.
 
 **Does the tool modify my source files?**
 Only when **Delete original files after successful conversion** is enabled - and even then, originals are removed only after conversion succeeds (and passes output validation when **Check integrity of the output file** is enabled). Archives are removed only when every entry was extracted and every extracted image was converted; if an entry was skipped or an image was not converted, the archive is kept.

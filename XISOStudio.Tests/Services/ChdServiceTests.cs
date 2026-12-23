@@ -86,13 +86,22 @@ public sealed class ChdServiceTests : IDisposable
         stream.Write(new byte[Constants.OptimizedTagLength]);
     }
 
-    private ChdService CreateService()
+    private XisoSharpService CreateXisoSharpService()
     {
         var diskMonitor = new Mock<IDiskMonitorService>();
         diskMonitor.Setup(static d => d.GetAvailableFreeSpace(It.IsAny<string>())).Returns(long.MaxValue);
-        var xisoSharpService = new XisoSharpService(_logger.Logger, diskMonitor.Object,
+        return new XisoSharpService(_logger.Logger, diskMonitor.Object,
             new ConversionValidationService(_logger.Logger));
-        return new ChdService(_logger.Logger, xisoSharpService);
+    }
+
+    private ChdService CreateService()
+    {
+        return new ChdService(_logger.Logger, CreateXisoSharpService());
+    }
+
+    private ChdService CreateService(string? chdManExePath)
+    {
+        return new ChdService(_logger.Logger, CreateXisoSharpService(), chdManExePath);
     }
 
     private static void AssertValidDvdChd(string chdPath)
@@ -280,6 +289,59 @@ public sealed class ChdServiceTests : IDisposable
         }
 
         Assert.Equal(CreatePatchedXbe(), await File.ReadAllBytesAsync(extractedPath));
+    }
+
+    [Fact]
+    public async Task WindowsUsesBundledChdManAsPrimaryEncoder()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var isoPath = CreateOptimizedXiso();
+        var service = CreateService();
+        var outputFolder = Path.Combine(_tempRoot, "out");
+
+        var status = await service.ConvertIsoToChdAsync(isoPath, outputFolder, "game.chd", false, true,
+            new CollectingProgress(), CancellationToken.None);
+
+        Assert.Equal(FileProcessingStatus.Converted, status);
+        AssertValidDvdChd(Path.Combine(outputFolder, "game.chd"));
+        Assert.True(_logger.HasMessage("Encoding with chdman"));
+        Assert.DoesNotContain(_logger.Events, e => e.Level >= LogEventLevel.Warning);
+    }
+
+    [Fact]
+    public async Task ChdManFailureFallsBackToChdSharp()
+    {
+        var isoPath = CreateOptimizedXiso();
+        var service = CreateService(Path.Combine(_tempRoot, "missing-chdman.exe"));
+        var outputFolder = Path.Combine(_tempRoot, "out");
+
+        var status = await service.ConvertIsoToChdAsync(isoPath, outputFolder, "game.chd", false, true,
+            new CollectingProgress(), CancellationToken.None);
+
+        Assert.Equal(FileProcessingStatus.Converted, status);
+        AssertValidDvdChd(Path.Combine(outputFolder, "game.chd"));
+        Assert.True(_logger.HasMessage("Could not run chdman"));
+        Assert.True(_logger.HasMessage("trying the CHDSharp encoder fallback"));
+        Assert.DoesNotContain(_logger.Events, e => e.Level >= LogEventLevel.Warning);
+    }
+
+    [Fact]
+    public async Task NonWindowsBuildsUseChdSharpWithoutChdMan()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var isoPath = CreateOptimizedXiso();
+        var service = CreateService();
+        var outputFolder = Path.Combine(_tempRoot, "out");
+
+        var status = await service.ConvertIsoToChdAsync(isoPath, outputFolder, "game.chd", false, false,
+            new CollectingProgress(), CancellationToken.None);
+
+        Assert.Equal(FileProcessingStatus.Converted, status);
+        AssertValidDvdChd(Path.Combine(outputFolder, "game.chd"));
+        Assert.False(_logger.HasMessage("Encoding with chdman"));
+        Assert.True(_logger.HasMessage("CHD encoding completed"));
     }
 
     [Fact]

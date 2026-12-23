@@ -45,13 +45,14 @@ dotnet run --project XISOStudio
 
 ### Bundled Helper Tools
 
-XISO conversion is performed by the `XISOSharp` NuGet package and CHD encoding by the `CHDSharp` NuGet package — no conversion binaries are bundled. The application project bundles the official 7-Zip console binaries, copied to the output directory for the matching platform/architecture:
+XISO/ZAR/CSO/CCI conversion is performed by the `XISOSharp` NuGet package, and CHD decoding/verification plus Linux/macOS CHD encoding by the `CHDSharp` NuGet package. The application project bundles the official 7-Zip console binaries (archive fallback) and, on Windows, the matching MAME `chdman` executable as the primary CHD encoder, copied to the output directory for the matching platform/architecture:
 
-- `7za.exe`, `7za_arm64.exe` — 7-Zip CLI fallback for Windows (x64/ARM64)
-- `7zz_linux_x64`, `7zz_linux_arm64` — 7-Zip CLI fallback for Linux (static build)
-- `7zz_osx` — 7-Zip CLI fallback for macOS (universal arm64/x86-64)
+- `7za.exe`, `7za_arm64.exe` - 7-Zip CLI fallback for Windows (x64/ARM64)
+- `7zz_linux_x64`, `7zz_linux_arm64` - 7-Zip CLI fallback for Linux (static build)
+- `7zz_osx` - 7-Zip CLI fallback for macOS (universal arm64/x86-64)
+- `chdman.exe`, `chdman_arm64.exe` - Windows primary CHD encoder (x64/ARM64); CHDSharp is the fallback on Windows and the sole CHD encoder on Linux/macOS
 
-These are committed to the repository, so no extra download steps are needed. A system `7z` on `PATH` (for example `sudo apt install 7zip` or `brew install sevenzip`) is used as a further fallback; SharpCompress handles `.zip`/`.rar`/most `.7z` archives without any of them. The bundled binaries are distributed under the 7-Zip license (`7-Zip-License.txt`).
+These are committed to the repository, so no extra download steps are needed. A system `7z` on `PATH` (for example `sudo apt install 7zip` or `brew install sevenzip`) is used as a further fallback; SharpCompress handles `.zip`/`.rar`/most `.7z` archives without any of them. The bundled 7-Zip binaries are distributed under the 7-Zip license (`7-Zip-License.txt`).
 
 ## Running the Tests
 
@@ -102,7 +103,7 @@ XISOStudio-<version>-linux-arm64.tar.gz + .AppImage
 XISOStudio-<version>-macos-arm64.dmg
 ```
 
-- Windows ZIPs contain the executable, the matching 7-Zip helper, licenses and docs at the root.
+- Windows ZIPs contain the executable, the matching 7-Zip helper, the matching `chdman` helper, licenses and docs at the root.
 - Windows MSIs install the same files with shortcuts and an uninstaller (WiX 5.0.2).
 - Linux tarballs contain one top-level folder; AppImages contain an AppDir with `AppRun`, a desktop
   entry, icon, executable, 7-Zip helper and docs.
@@ -144,4 +145,4 @@ packaging/macos/package.sh --version 3.3.6 --publish-dir publish/osx-arm64 --out
 - **Nullable + implicit usings** are enabled.
 - The `References/` folder (vendored sources such as the xdvdfs Rust workspace, if present) is excluded from compilation.
 - Version numbers are maintained in `XISOStudio.csproj` (`Version`, `AssemblyVersion` and `FileVersion`); the update checker compares against GitHub release tags.
-- Windows-only features degrade gracefully on Linux/macOS: the disk read/write speed monitor shows `N/A`, and the 7-Zip CLI fallback ships bundled for every platform (with a system `7z` as a further fallback).
+- Windows-only features degrade gracefully on Linux/macOS: the disk read/write speed monitor shows `N/A`, the 7-Zip CLI fallback ships bundled for every platform (with a system `7z` as a further fallback), and the Windows `chdman` CHD encoder is not bundled there (CHDSharp remains the sole encoder).

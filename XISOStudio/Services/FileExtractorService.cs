@@ -362,6 +362,43 @@ public class FileExtractorService : IFileExtractor
     }
 
     /// <summary>
+    /// Decides whether a failure of the built-in SharpCompress extraction should be retried
+    /// with the bundled 7-Zip CLI. Archive decoding failures (any format, including ZIP and
+    /// 7z) are candidates; cryptographic errors, cancellation, unsupported Xbox XMem LZX
+    /// archives and environmental destination/device errors are not.
+    /// </summary>
+    /// <param name="exception">Exception raised by the built-in extractor.</param>
+    /// <returns><c>true</c> when the 7-Zip CLI fallback should be attempted; otherwise <c>false</c>.</returns>
+    private static bool ShouldTrySevenZipFallback(Exception exception)
+    {
+        if (exception is OperationCanceledException or CryptographicException
+            or System.Security.Cryptography.CryptographicException)
+        {
+            return false;
+        }
+
+        // Method 21 (Xbox XMem LZX) cannot be decoded by SharpCompress or 7-Zip; skip it
+        // quietly instead of starting a futile external process.
+        if (exception is NotSupportedException notSupported &&
+            TryGetUnsupportedCompressionMethod(notSupported.Message, out var method) &&
+            method == XmemLzxZipCompressionMethod)
+        {
+            return false;
+        }
+
+        if (PathHelper.IsDiskSpaceError(exception) || PathHelper.IsDeviceNotReadyError(exception) ||
+            PathHelper.IsDeviceIoError(exception) || PathHelper.IsNetworkError(exception) ||
+            PathHelper.IsFileInUseError(exception) || PathHelper.IsFileTooLargeError(exception) ||
+            IsCloudFileProviderError(exception))
+        {
+            return false;
+        }
+
+        return exception is not (UnauthorizedAccessException or FileNotFoundException or DirectoryNotFoundException
+            or PathTooLongException or ArgumentException);
+    }
+
+    /// <summary>
     /// Checks if there is enough disk space on the target drive for the extraction and
     /// refuses a FAT32 destination when an archive entry exceeds its 4 GB file-size limit.
     /// </summary>
@@ -776,86 +813,136 @@ public class FileExtractorService : IFileExtractor
             // download, a zip tool still flushing, etc.) — wait and retry before giving up.
             await WaitForFileUnlockedAsync(archivePath, archiveFileName, token);
 
-            await ExecuteWithRetryAsync(() =>
-                {
-                    return Task.Run(() =>
+            try
+            {
+                await ExecuteWithRetryAsync(() =>
                     {
-                        using var archive = ArchiveFactory.OpenArchive(archivePath);
-                        var entries = archive.Entries.Where(static e => !e.IsDirectory).ToList();
-                        var fileCount = entries.Count;
-                        var totalSize = entries.Sum(static e => e.Size);
-                        var maxEntrySize = entries.Count == 0 ? 0 : entries.Max(static e => e.Size);
-                        var archiveFormat = archive.Type;
-
-                        _logger.Information(
-                            "Archive format: {ArchiveFormat}, Files to extract: {FileCount}, Total size: {TotalSize}",
-                            archiveFormat, fileCount, Formatter.FormatBytes(totalSize));
-
-                        CheckDiskSpace(extractionPath, totalSize, maxEntrySize, archiveFileName);
-
-                        _logger.Information("Extracting files from {ArchiveFileName}...", archiveFileName);
-
-                        // Manually extract files to prevent "Zip Slip" (absolute paths or path traversal in archives)
-                        foreach (var entry in entries)
+                        return Task.Run(() =>
                         {
-                            token.ThrowIfCancellationRequested();
+                            using var archive = ArchiveFactory.OpenArchive(archivePath);
+                            var entries = archive.Entries.Where(static e => !e.IsDirectory).ToList();
+                            var fileCount = entries.Count;
+                            var totalSize = entries.Sum(static e => e.Size);
+                            var maxEntrySize = entries.Count == 0 ? 0 : entries.Max(static e => e.Size);
+                            var archiveFormat = archive.Type;
 
-                            var entryPath = entry.Key;
+                            _logger.Information(
+                                "Archive format: {ArchiveFormat}, Files to extract: {FileCount}, Total size: {TotalSize}",
+                                archiveFormat, fileCount, Formatter.FormatBytes(totalSize));
 
-                            // Strict Zip Slip check: Skip suspicious paths entirely. Each
-                            // component must also be a safe host filename (no invalid Windows
-                            // characters, alternate-data-stream colons, control characters or
-                            // reserved device names); otherwise the extraction could write
-                            // outside the intended file or log an application error.
-                            var segments = entryPath?.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
-                            if (entryPath != null &&
-                                (Path.IsPathRooted(entryPath) || segments is null || segments.Length == 0 ||
-                                 segments.Any(static segment =>
-                                     !string.Equals(segment, ".", StringComparison.Ordinal) &&
-                                     !PathHelper.IsSafeFileNameComponent(segment))))
+                            CheckDiskSpace(extractionPath, totalSize, maxEntrySize, archiveFileName);
+
+                            _logger.Information("Extracting files from {ArchiveFileName}...", archiveFileName);
+
+                            // Manually extract files to prevent "Zip Slip" (absolute paths or path traversal in archives)
+                            foreach (var entry in entries)
                             {
-                                _logger.Information(
-                                    "Skipping entry {EntryPath} - unsafe or path traversal archive entry.",
-                                    entryPath);
-                                skippedEntries.Add(entryPath);
-                                continue;
-                            }
+                                token.ThrowIfCancellationRequested();
 
-                            if (entryPath != null)
-                            {
-                                var fullDestPath = Path.GetFullPath(Path.Combine(extractionPath, entryPath));
+                                var entryPath = entry.Key;
 
-                                // Ensure the resulting path is still inside our extraction directory
-                                // Fix: base path must end with directory separator to prevent bypass via similar-named directories
-                                var basePath = Path.GetFullPath(extractionPath);
-                                if (!basePath.EndsWith(Path.DirectorySeparatorChar.ToString(),
-                                        StringComparison.Ordinal))
-                                {
-                                    basePath += Path.DirectorySeparatorChar;
-                                }
-
-                                if (!fullDestPath.StartsWith(basePath, PathHelper.PathComparison))
+                                // Strict Zip Slip check: Skip suspicious paths entirely. Each
+                                // component must also be a safe host filename (no invalid Windows
+                                // characters, alternate-data-stream colons, control characters or
+                                // reserved device names); otherwise the extraction could write
+                                // outside the intended file or log an application error.
+                                var segments = entryPath?.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+                                if (entryPath != null &&
+                                    (Path.IsPathRooted(entryPath) || segments is null || segments.Length == 0 ||
+                                     segments.Any(static segment =>
+                                         !string.Equals(segment, ".", StringComparison.Ordinal) &&
+                                         !PathHelper.IsSafeFileNameComponent(segment))))
                                 {
                                     _logger.Information(
-                                        "Skipping entry {EntryPath} - potential path traversal (Zip Slip) detected.",
+                                        "Skipping entry {EntryPath} - unsafe or path traversal archive entry.",
                                         entryPath);
                                     skippedEntries.Add(entryPath);
                                     continue;
                                 }
 
-                                Directory.CreateDirectory(Path.GetDirectoryName(fullDestPath) ??
-                                                          throw new InvalidOperationException(
-                                                              "fullDestPath cannot be null"));
-                                using var fs = new FileStream(fullDestPath, FileMode.Create,
-                                    FileAccess.Write);
-                                entry.WriteTo(fs);
-                            }
-                        }
-                    }, token);
-                }, $"Extraction of {archiveFileName}", token);
+                                if (entryPath != null)
+                                {
+                                    var fullDestPath = Path.GetFullPath(Path.Combine(extractionPath, entryPath));
 
-            _logger.Information("Successfully extracted: {ArchiveFileName}", archiveFileName);
-            return new ArchiveExtractionResult(true, skippedEntries.ToList());
+                                    // Ensure the resulting path is still inside our extraction directory
+                                    // Fix: base path must end with directory separator to prevent bypass via similar-named directories
+                                    var basePath = Path.GetFullPath(extractionPath);
+                                    if (!basePath.EndsWith(Path.DirectorySeparatorChar.ToString(),
+                                            StringComparison.Ordinal))
+                                    {
+                                        basePath += Path.DirectorySeparatorChar;
+                                    }
+
+                                    if (!fullDestPath.StartsWith(basePath, PathHelper.PathComparison))
+                                    {
+                                        _logger.Information(
+                                            "Skipping entry {EntryPath} - potential path traversal (Zip Slip) detected.",
+                                            entryPath);
+                                        skippedEntries.Add(entryPath);
+                                        continue;
+                                    }
+
+                                    Directory.CreateDirectory(Path.GetDirectoryName(fullDestPath) ??
+                                                              throw new InvalidOperationException(
+                                                                  "fullDestPath cannot be null"));
+                                    using var fs = new FileStream(fullDestPath, FileMode.Create,
+                                        FileAccess.Write);
+                                    entry.WriteTo(fs);
+                                }
+                            }
+                        }, token);
+                    }, $"Extraction of {archiveFileName}", token);
+
+                _logger.Information("Successfully extracted: {ArchiveFileName}", archiveFileName);
+                return new ArchiveExtractionResult(true, skippedEntries.ToList());
+            }
+            catch (Exception ex) when (ShouldTrySevenZipFallback(ex))
+            {
+                // Internal SharpCompress extraction failed: clear any partial output and try
+                // the bundled 7-Zip CLI for every archive format, not only .7z or known
+                // unsupported compression methods.
+                if (Path.GetExtension(archivePath).Equals(".7z", StringComparison.OrdinalIgnoreCase) &&
+                    (ex is ArchiveException or ArchiveOperationException ||
+                     (ex is InvalidOperationException ioe &&
+                      ioe.Message.Contains("Archive", StringComparison.OrdinalIgnoreCase))))
+                {
+                    _logger.Information(ex,
+                        "SharpCompress unable to extract 7z ({ExceptionType}), falling back to 7-Zip CLI...",
+                        ex.GetType().Name);
+                }
+                else if (ex is NotSupportedException notSupportedEx &&
+                         notSupportedEx.Message.Contains("Unsupported compression method",
+                             StringComparison.OrdinalIgnoreCase))
+                {
+                    _logger.Information(notSupportedEx,
+                        "The archive uses a compression method not supported by the built-in extractor ({Message}). Falling back to 7-Zip CLI...",
+                        notSupportedEx.Message);
+                }
+                else
+                {
+                    _logger.Information(ex,
+                        "The built-in extractor could not read {ArchiveFileName} ({ExceptionType}); trying the 7-Zip CLI fallback...",
+                        archiveFileName, ex.GetType().Name);
+                }
+
+                if (File.Exists(_sevenZipExePath))
+                {
+                    ResetExtractionDirectory(extractionPath);
+                    if (await TryExtractWithSevenZipCliAsync(archivePath, extractionPath, token))
+                    {
+                        _logger.Information("Successfully extracted: {ArchiveFileName}", archiveFileName);
+                        return new ArchiveExtractionResult(true, skippedEntries.ToList());
+                    }
+
+                    _logger.Information(
+                        "7-Zip CLI could not extract {ArchiveFileName} either. The archive is not extractable with the available tools.",
+                        archiveFileName);
+                }
+
+                // Re-throw so the outer catch clauses produce the appropriate actionable
+                // message or outcome (missing-tool hint, corrupt-archive message, skip, etc.).
+                throw;
+            }
         }
         catch (OperationCanceledException)
         {
@@ -867,12 +954,8 @@ public class FileExtractorService : IFileExtractor
                                     (ex is InvalidOperationException ioe &&
                                      ioe.Message.Contains("Archive", StringComparison.OrdinalIgnoreCase))))
         {
-            // The CLI fallback below is the designed path for these archives, so the
-            // SharpCompress failure itself is an expected condition, not a defect.
-            _logger.Information(ex,
-                "SharpCompress unable to extract 7z ({ExceptionType}), falling back to 7-Zip CLI...",
-                ex.GetType().Name);
-
+            // The bundled 7-Zip fallback was already attempted when available. If the tool
+            // is missing, explain how to obtain it; otherwise the archive is not extractable.
             if (!File.Exists(_sevenZipExePath))
             {
                 var userMessage = "7z archives require the 7-Zip command-line tool.\n\n" +
@@ -880,14 +963,6 @@ public class FileExtractorService : IFileExtractor
                                   SevenZipInstallHint;
                 _logger.Information("{Message:l}", userMessage);
                 throw new IOException(userMessage, ex);
-            }
-
-            ResetExtractionDirectory(extractionPath);
-            var cliResult = await TryExtractWithSevenZipCliAsync(archivePath, extractionPath, token);
-            if (cliResult)
-            {
-                _logger.Information("Successfully extracted: {ArchiveFileName}", archiveFileName);
-                return new ArchiveExtractionResult(true, skippedEntries.ToList());
             }
 
             _logger.Information("Extraction failed for {ArchiveFileName}.", archiveFileName);
@@ -921,12 +996,9 @@ public class FileExtractorService : IFileExtractor
                 return ArchiveExtractionResult.Failed;
             }
 
-            // Other methods (for example Zstandard, method 93) may still be extractable
-            // with the 7-Zip CLI even when SharpCompress cannot decode them.
-            _logger.Information(notSupportedEx,
-                "The archive uses a compression method not supported by the built-in extractor ({Message}). Falling back to 7-Zip CLI...",
-                notSupportedEx.Message);
-
+            // Other methods (for example Zstandard, method 93) were already handed to the
+            // bundled 7-Zip CLI when available; if the tool is missing, surface the install
+            // hint as an actionable failure.
             if (!File.Exists(_sevenZipExePath))
             {
                 var userMessage =
@@ -944,16 +1016,8 @@ public class FileExtractorService : IFileExtractor
                 throw new IOException(userMessage, notSupportedEx);
             }
 
-            ResetExtractionDirectory(extractionPath);
-            var cliResult = await TryExtractWithSevenZipCliAsync(archivePath, extractionPath, token);
-            if (cliResult)
-            {
-                _logger.Information("Successfully extracted: {ArchiveFileName}", archiveFileName);
-                return new ArchiveExtractionResult(true, skippedEntries.ToList());
-            }
-
             // 7-Zip could not extract it either: the archive is not extractable with the
-            // available tools. Expected input condition — log and skip, do not report.
+            // available tools. Expected input condition - log and skip, do not report.
             _logger.Information(
                 "7-Zip CLI could not extract {ArchiveFileName} either. The archive is not extractable with the available tools; skipping it.",
                 archiveFileName);
@@ -970,29 +1034,10 @@ public class FileExtractorService : IFileExtractor
         }
         catch (Exception ex) when (ArchiveErrorClassifier.IsArchiveInputError(ex))
         {
-            // The built-in extractor could not read the archive. This is expected for
+            // The built-in extractor could not read the archive, and the 7-Zip CLI
+            // fallback was already attempted when available. This is expected for
             // incomplete, corrupted, or unusually packaged game archives (especially
-            // multi-gigabyte Xbox dumps), so it is logged below the bug-report threshold.
-            // Retry with the bundled 7-Zip CLI, which handles many archives SharpCompress
-            // cannot open or decompress.
-            _logger.Information(ex,
-                "The built-in extractor could not read {ArchiveFileName} ({ExceptionType}); trying the 7-Zip CLI fallback...",
-                archiveFileName, ex.GetType().Name);
-
-            if (File.Exists(_sevenZipExePath))
-            {
-                ResetExtractionDirectory(extractionPath);
-                if (await TryExtractWithSevenZipCliAsync(archivePath, extractionPath, token))
-                {
-                    _logger.Information("Successfully extracted: {ArchiveFileName}", archiveFileName);
-                    return new ArchiveExtractionResult(true, skippedEntries.ToList());
-                }
-
-                _logger.Information(
-                    "7-Zip CLI could not extract {ArchiveFileName} either. The archive is not extractable with the available tools.",
-                    archiveFileName);
-            }
-
+            // multi-gigabyte Xbox dumps), so stay below the bug-report threshold.
             var isCorrupt = ArchiveErrorClassifier.IsCorruptArchiveData(ex);
 
             var userMessage = isCorrupt

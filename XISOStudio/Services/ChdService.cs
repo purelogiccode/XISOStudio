@@ -1,3 +1,8 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
 using CHDSharp;
 using CHDSharp.Encoder;
 using CHDSharp.Encoder.Models;
@@ -10,11 +15,11 @@ using XISOSharp;
 namespace XISOStudio.Services;
 
 /// <summary>
-/// Converts Xbox ISO images to CHD v5 (Compressed Hunks of Data) using the CHDSharp
-/// library. The source is first rewritten to an optimized XISO (game partition only,
-/// honoring the $SystemUpdate filter) and then encoded as a DVD CHD with the chdman
-/// <c>createdvd</c> preset: 4096-byte hunks, 2048-byte units and the
-/// <c>lzma,zlib,huff,flac</c> codec list.
+/// Converts Xbox ISO images to CHD v5 (Compressed Hunks of Data). The source is first rewritten
+/// to an optimized XISO (game partition only, honoring the $SystemUpdate filter) and then encoded
+/// as a DVD CHD with the chdman <c>createdvd</c> preset: 4096-byte hunks, 2048-byte units and the
+/// <c>lzma,zlib,huff,flac</c> codec list. Windows uses the bundled <c>chdman</c> executable as the
+/// primary encoder (with the CHDSharp encoder as fallback); Linux and macOS always use CHDSharp.
 /// </summary>
 public class ChdService : IChdService
 {
@@ -36,15 +41,52 @@ public class ChdService : IChdService
     /// <summary>XISO service used to prepare optimized source images.</summary>
     private readonly IXisoSharpService _xisoSharpService;
 
+    /// <summary>Bundled Windows chdman executable, or <c>null</c> when CHDSharp is used directly.</summary>
+    private readonly string? _chdManExePath;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="ChdService"/> class.
     /// </summary>
     /// <param name="logger">Logger used to report conversion progress and failures.</param>
     /// <param name="xisoSharpService">XISO service used to prepare optimized source images.</param>
     public ChdService(ILogger logger, IXisoSharpService xisoSharpService)
+        : this(logger, xisoSharpService, FindChdManExe())
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ChdService"/> class with an explicit
+    /// <c>chdman</c> executable path so tests can exercise the primary and fallback encoders.
+    /// </summary>
+    /// <param name="logger">Logger used to report conversion progress and failures.</param>
+    /// <param name="xisoSharpService">XISO service used to prepare optimized source images.</param>
+    /// <param name="chdManExePath">Path of the <c>chdman</c> executable, or <c>null</c> to use CHDSharp only.</param>
+    internal ChdService(ILogger logger, IXisoSharpService xisoSharpService, string? chdManExePath)
     {
         _logger = logger.ForContext<ChdService>();
         _xisoSharpService = xisoSharpService;
+        _chdManExePath = string.IsNullOrWhiteSpace(chdManExePath) ? null : chdManExePath;
+    }
+
+    /// <summary>
+    /// Locates the bundled chdman executable on Windows. Linux and macOS always use the
+    /// managed CHDSharp encoder.
+    /// </summary>
+    /// <returns>Full path of the chdman executable, or <c>null</c> when it is unavailable.</returns>
+    private static string? FindChdManExe()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+
+        var exeName = RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.X64 => "chdman.exe",
+            Architecture.Arm64 => "chdman_arm64.exe",
+            _ => null
+        };
+        if (exeName is null) return null;
+
+        var path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, exeName);
+        return File.Exists(path) ? path : null;
     }
 
     /// <summary>
@@ -65,7 +107,7 @@ public class ChdService : IChdService
         IProgress<BatchOperationProgress> progress, CancellationToken token, bool applyMediaPatch = false)
     {
         var fileName = Path.GetFileName(inputFile);
-        _logger.Information("Converting '{FileName}' to CHD using CHDSharp...", fileName);
+        _logger.Information("Converting '{FileName}' to CHD...", fileName);
 
         if (!File.Exists(inputFile))
         {
@@ -161,7 +203,7 @@ public class ChdService : IChdService
             }
 
             return await Task.Run(
-                () => EncodeAndVerify(sourceForChd, outputPath, checkIntegrity, progress, token), token);
+                () => EncodeAndVerifyAsync(sourceForChd, outputPath, checkIntegrity, progress, token), token);
         }
         catch (OperationCanceledException)
         {
@@ -272,7 +314,9 @@ public class ChdService : IChdService
 
     /// <summary>
     /// Encodes the prepared XISO into a DVD CHD and verifies the result: a header check
-    /// always, and a full deep verification (all hunks and hashes) when requested.
+    /// always, and a full deep verification (all hunks and hashes) when requested. On
+    /// Windows the bundled chdman executable is tried first; if it fails or produces an
+    /// invalid CHD, the managed CHDSharp encoder is used as the fallback.
     /// </summary>
     /// <param name="sourcePath">Path of the prepared XISO to encode.</param>
     /// <param name="outputPath">Full path of the CHD file to produce.</param>
@@ -280,27 +324,40 @@ public class ChdService : IChdService
     /// <param name="progress">Receives progress updates during encoding and verification.</param>
     /// <param name="token">Token used to cancel the operation.</param>
     /// <returns>The outcome of the conversion.</returns>
-    private FileProcessingStatus EncodeAndVerify(string sourcePath, string outputPath, bool checkIntegrity,
-        IProgress<BatchOperationProgress> progress, CancellationToken token)
+    private async Task<FileProcessingStatus> EncodeAndVerifyAsync(string sourcePath, string outputPath,
+        bool checkIntegrity, IProgress<BatchOperationProgress> progress, CancellationToken token)
     {
         var fileName = Path.GetFileName(sourcePath);
 
         _logger.Information("Encoding '{FileName}' to CHD v5 (createdvd preset)...", fileName);
         progress.Report(new BatchOperationProgress { StatusText = "Compressing to CHD..." });
 
-        var codecTags = ChdCodecs.ParseCodecTags(DvdCodecList);
-        var options = new ChdEncodeOptions
+        if (_chdManExePath is { } chdManPath)
         {
-            // The image is an Xbox DVD filesystem; the tag makes CHDSharp report it as
-            // a DVD image (unit size 2048) for the test and explorer paths.
-            Metadata = [MetadataWriter.BuildDvdMetadata()],
-            HunkCompleted = CreateEncodeProgressCallback(progress)
-        };
+            if (await TryEncodeWithChdManAsync(chdManPath, sourcePath, outputPath, fileName, progress, token))
+            {
+                _logger.Information("CHD encoding completed ({OutputSize}).",
+                    Formatter.FormatBytes(new FileInfo(outputPath).Length));
 
-        using (var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024))
-        {
-            ChdEncoder.EncodeRaw(source, outputPath, DvdHunkBytes, DvdUnitBytes, codecTags, options, token);
+                if (VerifyOutput(outputPath, fileName, checkIntegrity, progress, token))
+                {
+                    return FileProcessingStatus.Converted;
+                }
+
+                DeletePartialOutput(outputPath);
+                _logger.Information(
+                    "chdman produced an invalid CHD for '{FileName}'; trying the CHDSharp encoder fallback...",
+                    fileName);
+            }
+            else
+            {
+                DeletePartialOutput(outputPath);
+                _logger.Information(
+                    "chdman could not encode '{FileName}'; trying the CHDSharp encoder fallback...", fileName);
+            }
         }
+
+        EncodeWithChdSharp(sourcePath, outputPath, progress, token);
 
         if (!File.Exists(outputPath))
         {
@@ -311,6 +368,252 @@ public class ChdService : IChdService
         _logger.Information("CHD encoding completed ({OutputSize}).",
             Formatter.FormatBytes(new FileInfo(outputPath).Length));
 
+        return VerifyOutput(outputPath, fileName, checkIntegrity, progress, token)
+            ? FileProcessingStatus.Converted
+            : FileProcessingStatus.Failed;
+    }
+
+    /// <summary>
+    /// Encodes an XISO with the managed CHDSharp encoder using the chdman <c>createdvd</c>
+    /// preset.
+    /// </summary>
+    /// <param name="sourcePath">Path of the prepared XISO to encode.</param>
+    /// <param name="outputPath">Full path of the CHD file to produce.</param>
+    /// <param name="progress">Receives progress updates during encoding.</param>
+    /// <param name="token">Token used to cancel the operation.</param>
+    private void EncodeWithChdSharp(string sourcePath, string outputPath,
+        IProgress<BatchOperationProgress> progress, CancellationToken token)
+    {
+        var codecTags = ChdCodecs.ParseCodecTags(DvdCodecList);
+        var options = new ChdEncodeOptions
+        {
+            // The image is an Xbox DVD filesystem; the tag makes CHDSharp report it as
+            // a DVD image (unit size 2048) for the test and explorer paths.
+            Metadata = [MetadataWriter.BuildDvdMetadata()],
+            HunkCompleted = CreateEncodeProgressCallback(progress)
+        };
+
+        using var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024);
+        ChdEncoder.EncodeRaw(source, outputPath, DvdHunkBytes, DvdUnitBytes, codecTags, options, token);
+    }
+
+    /// <summary>
+    /// Runs the bundled Windows <c>chdman</c> executable to encode an XISO into a DVD CHD.
+    /// </summary>
+    /// <param name="chdManPath">Path of the chdman executable.</param>
+    /// <param name="sourcePath">Path of the prepared XISO to encode.</param>
+    /// <param name="outputPath">Full path of the CHD file to produce.</param>
+    /// <param name="fileName">Display name of the source used in log messages.</param>
+    /// <param name="progress">Receives progress updates parsed from chdman output.</param>
+    /// <param name="token">Token used to cancel the process.</param>
+    /// <returns><c>true</c> when chdman produced an output file; otherwise <c>false</c>.</returns>
+    private async Task<bool> TryEncodeWithChdManAsync(string chdManPath, string sourcePath, string outputPath,
+        string fileName, IProgress<BatchOperationProgress> progress, CancellationToken token)
+    {
+        _logger.Information("Encoding with chdman: {ChdManPath}", chdManPath);
+
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = chdManPath,
+                WorkingDirectory = Path.GetDirectoryName(chdManPath) ?? AppDomain.CurrentDomain.BaseDirectory,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            startInfo.ArgumentList.Add("createdvd");
+            startInfo.ArgumentList.Add("--input");
+            startInfo.ArgumentList.Add(Path.GetFullPath(sourcePath));
+            startInfo.ArgumentList.Add("--output");
+            startInfo.ArgumentList.Add(Path.GetFullPath(outputPath));
+            startInfo.ArgumentList.Add("--hunksize");
+            startInfo.ArgumentList.Add(DvdHunkBytes.ToString(CultureInfo.InvariantCulture));
+            startInfo.ArgumentList.Add("--compression");
+            startInfo.ArgumentList.Add(DvdCodecList);
+            startInfo.ArgumentList.Add("--force");
+
+            using var process = new Process { StartInfo = startInfo };
+            if (!process.Start())
+            {
+                _logger.Information("Could not start chdman for '{FileName}'.", fileName);
+                return false;
+            }
+
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+            var lastPercent = -1;
+            var stderrTask = ReadChdManErrorsAsync(process.StandardError, token,
+                percent => ReportEncodeProgress(progress, ref lastPercent, percent));
+
+            using (token.Register(static state =>
+                   {
+                       var running = (Process?)state;
+                       if (running is { HasExited: false })
+                       {
+                           try
+                           {
+                               running.Kill(entireProcessTree: true);
+                           }
+                           catch (InvalidOperationException)
+                           {
+                               // The process exited between the check and Kill.
+                           }
+                           catch (Win32Exception)
+                           {
+                               // The process could not be killed; WaitForExitAsync observes the exit.
+                           }
+                       }
+                   }, process))
+            {
+                try
+                {
+                    await process.WaitForExitAsync(token);
+                }
+                catch (OperationCanceledException)
+                {
+                    try
+                    {
+                        if (!process.HasExited) process.Kill(entireProcessTree: true);
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
+                    {
+                        _logger.Debug(ex, "Failed to kill chdman after cancellation");
+                    }
+
+                    try
+                    {
+                        await process.WaitForExitAsync(CancellationToken.None);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // The process object was already released.
+                    }
+
+                    try
+                    {
+                        await Task.WhenAll(stdoutTask, stderrTask);
+                    }
+                    catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
+                    {
+                        _logger.Debug(ex, "Failed to drain chdman output after cancellation");
+                    }
+
+                    throw;
+                }
+            }
+
+            var stderr = await stderrTask;
+            var stdout = await stdoutTask;
+
+            if (process.ExitCode == 0 && File.Exists(outputPath) && new FileInfo(outputPath).Length > 0)
+            {
+                ReportEncodeProgress(progress, ref lastPercent, 100);
+                _logger.Debug("chdman output for '{FileName}': {Output}", fileName, stdout);
+                return true;
+            }
+
+            _logger.Information("chdman exited with code {ExitCode} for '{FileName}': {Errors}",
+                process.ExitCode, fileName, stderr.Trim());
+            _logger.Debug("chdman output for '{FileName}': {Output}", fileName, stdout);
+            DeletePartialOutput(outputPath);
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
+            DeletePartialOutput(outputPath);
+            throw;
+        }
+        catch (Exception ex) when (ex is Win32Exception or IOException or InvalidOperationException
+                                       or NotSupportedException)
+        {
+            _logger.Information(ex, "Could not run chdman for '{FileName}': {Message}", fileName, ex.Message);
+            DeletePartialOutput(outputPath);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Reads chdman's standard-error stream, collecting diagnostics and parsing progress
+    /// percentages separated by carriage returns.
+    /// </summary>
+    /// <param name="reader">Standard-error reader of the chdman process.</param>
+    /// <param name="token">Token used to cancel reading.</param>
+    /// <param name="reportPercent">Callback invoked with each parsed compression percentage.</param>
+    /// <returns>All collected error/diagnostic text.</returns>
+    private static async Task<string> ReadChdManErrorsAsync(StreamReader reader, CancellationToken token,
+        Action<int> reportPercent)
+    {
+        var errorText = new StringBuilder();
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            var line = await reader.ReadLineAsync(token);
+            if (line is null) break;
+            if (line.Length > 0) errorText.AppendLine(line);
+
+            if (TryParseChdManProgress(line, out var percent))
+            {
+                reportPercent(percent);
+            }
+        }
+
+        return errorText.ToString();
+    }
+
+    /// <summary>
+    /// Parses a chdman "Compressing, 12.3% complete..." progress line.
+    /// </summary>
+    /// <param name="line">Output line emitted by chdman.</param>
+    /// <param name="percent">Receives the whole compression percentage from 0 to 100.</param>
+    /// <returns><c>true</c> when the line contains a progress percentage; otherwise <c>false</c>.</returns>
+    private static bool TryParseChdManProgress(string line, out int percent)
+    {
+        percent = 0;
+        const string marker = "Compressing,";
+        var markerIndex = line.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        if (markerIndex < 0) return false;
+
+        var rest = line.AsSpan(markerIndex + marker.Length).TrimStart();
+        var completeIndex = rest.IndexOf("% complete".AsSpan(), StringComparison.OrdinalIgnoreCase);
+        if (completeIndex <= 0) return false;
+
+        var number = rest[..completeIndex].Trim();
+        if (!double.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)) return false;
+
+        percent = Math.Clamp((int)Math.Floor(value), 0, 100);
+        return true;
+    }
+
+    /// <summary>
+    /// Logs and reports encoding progress, throttling updates to roughly 5% steps.
+    /// </summary>
+    /// <param name="progress">Receives the converted progress updates.</param>
+    /// <param name="lastPercent">Last reported percentage, updated by this method.</param>
+    /// <param name="percent">Current percentage from 0 to 100.</param>
+    private void ReportEncodeProgress(IProgress<BatchOperationProgress> progress, ref int lastPercent, int percent)
+    {
+        if (percent <= lastPercent) return;
+        if (percent < lastPercent + 5 && percent < 100) return;
+
+        lastPercent = percent;
+        _logger.Information("Compressing to CHD: {Percent}%", percent);
+        progress.Report(new BatchOperationProgress { StatusText = $"Compressing to CHD: {percent}%" });
+    }
+
+    /// <summary>
+    /// Verifies an encoded CHD with a header check, or a deep hunk/checksum verification when
+    /// requested, and logs the resulting version and SHA-1.
+    /// </summary>
+    /// <param name="outputPath">Full path of the CHD file to verify.</param>
+    /// <param name="fileName">Display name of the source used in log messages.</param>
+    /// <param name="checkIntegrity">Whether to perform a full deep verification.</param>
+    /// <param name="progress">Receives progress updates during verification.</param>
+    /// <param name="token">Token used to cancel verification.</param>
+    /// <returns><c>true</c> when the CHD is valid; otherwise <c>false</c>.</returns>
+    private bool VerifyOutput(string outputPath, string fileName, bool checkIntegrity,
+        IProgress<BatchOperationProgress> progress, CancellationToken token)
+    {
         progress.Report(new BatchOperationProgress
             { StatusText = checkIntegrity ? "Verifying CHD output..." : "Checking CHD output..." });
         _logger.Information(checkIntegrity
@@ -336,12 +639,12 @@ public class ChdService : IChdService
             _logger.Information("CHD verification failed for '{FileName}': {Error}", fileName,
                 verifyError.GetMessage());
             DeletePartialOutput(outputPath);
-            return FileProcessingStatus.Failed;
+            return false;
         }
 
         _logger.Information("Successfully converted '{FileName}' to CHD (V{Version}, SHA1: {Sha1}).",
             fileName, version, sha1Hex);
-        return FileProcessingStatus.Converted;
+        return true;
     }
 
     /// <summary>

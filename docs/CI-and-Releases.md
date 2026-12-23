@@ -91,7 +91,7 @@ each package intact is therefore what makes the in-app updater work.
 
 | Package | Contents |
 |:---|:---|
-| Windows ZIP | `XISOStudio.exe`, the matching `7za.exe`/`7za_arm64.exe`, `7-Zip-License.txt`, `ReadMe.md`, `WhatsNew.md`, `LICENSE.txt` at the archive root |
+| Windows ZIP | `XISOStudio.exe`, the matching `7za.exe`/`7za_arm64.exe`, the matching `chdman.exe`/`chdman_arm64.exe`, `7-Zip-License.txt`, `ReadMe.md`, `WhatsNew.md`, `LICENSE.txt` at the archive root |
 | Windows MSI | Same files installed into `Program Files\XISO Studio`, Start Menu and desktop shortcuts, standard uninstaller |
 | Linux `.tar.gz` | One top-level `XISOStudio-<version>-linux-<arch>/` folder with `XISOStudio`, `7zz_linux_x64`/`7zz_linux_arm64`, licenses and docs |
 | Linux AppImage | `AppRun`, desktop entry, icon, `usr/bin/XISOStudio` and the matching 7-Zip helper, docs under `usr/share/doc/xiso-studio` |

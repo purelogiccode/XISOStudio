@@ -57,6 +57,12 @@
                       KeyPath="yes" />
             </Component>
 
+            <Component Id="ChdMan" Guid="D4A6C2E8-5B1F-4E7A-9C3D-2F8B6A1E4C90">
+                <File Id="ChdManExe"
+                      Source="$(var.SourceDir)\$(var.ChdManFile)"
+                      KeyPath="yes" />
+            </Component>
+
             <Component Id="ReadMe" Guid="5607FC0A-EF0A-49B4-BF95-23BE8850C503">
                 <File Id="ReadMeFile" Source="$(var.SourceDir)\ReadMe.md" KeyPath="yes" />
             </Component>
