@@ -33,7 +33,8 @@ public sealed class XisoRecoveryService : IXisoRecoveryService
             // The application always keeps the recoverable original: a failed or undesirable
             // repair must never be the only copy the user has.
             using var libraryScope = XisoLibraryScope.Enter();
-            var result = XisoReader.Repair(imagePath, createBackup: true, dryRun);
+            var result = XisoReader.Repair(imagePath, createBackup: true, dryRun,
+                cancellationToken: token);
 
             _logger.Information(
                 "Repair {Outcome}: {FixedCount} issue(s) fixed, {RemainingCount} remaining.",
@@ -67,7 +68,7 @@ public sealed class XisoRecoveryService : IXisoRecoveryService
             _logger.Information("Salvaging '{ImagePath}' into a fresh ISO...", imagePath);
 
             using var libraryScope = XisoLibraryScope.Enter();
-            var result = XisoReader.Salvage(imagePath, outputPath);
+            var result = XisoReader.Salvage(imagePath, outputPath, cancellationToken: token);
 
             _logger.Information(
                 "Salvage {Outcome}: {CopiedCount} entries carried, {SkippedCount} skipped, output '{OutputPath}'.",

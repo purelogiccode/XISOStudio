@@ -26,7 +26,7 @@ public static class ImageExplorerFactory
 
             // Single-file STFS packages (XBLA/XBLIG) are extensionless, so probe their
             // XContent header before the extension-based dispatch.
-            if (IsStfsPackageShareAware(resolvedPath))
+            if (StfsSupport.IsStfsPackageShareAware(resolvedPath))
                 return new StfsImageExplorer(resolvedPath, logger);
 
             var extension = Path.GetExtension(resolvedPath);
@@ -38,39 +38,20 @@ public static class ImageExplorerFactory
 
             return new XisoImageExplorer(resolvedPath, logger);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex)
+                                       || ImageErrorClassifier.IsUserInputImageError(ex)
+                                       || ImageErrorClassifier.IsEnvironmentalIoError(ex))
         {
-            // Invalid, missing, or unreadable user-selected files are expected conditions,
+            // Invalid, missing, damaged or unreadable user-selected files are expected conditions,
             // so the failure is logged below the automatic bug-report threshold.
             logger?.Information(ex, "Failed to open an image explorer: {Message}",
                 HostIoErrorDescriber.TryDescribe(ex, "opening the image", imagePath) ?? ex.Message);
             throw;
         }
-    }
-
-    /// <summary>
-    /// Detects a single-file STFS package with a share-aware fallback so a package held open
-    /// for writing by another process still opens in the STFS explorer.
-    /// </summary>
-    /// <param name="path">Path of the file to probe.</param>
-    /// <returns><c>true</c> when the file is a readable STFS package; otherwise <c>false</c>.</returns>
-    private static bool IsStfsPackageShareAware(string path)
-    {
-        if (StfsSharp.StfsPackage.IsStfsPackage(path)) return true;
-        if (!File.Exists(path)) return false;
-
-        var extension = Path.GetExtension(path).ToLowerInvariant();
-        if (extension is ".cso" or ".cci" or ".zar" or ".chd") return false;
-
-        try
+        catch (Exception ex)
         {
-            using var package = StfsSharp.StfsPackage.Open(path, FileShare.ReadWrite);
-            return true;
-        }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
-                                       or ArgumentException or NotSupportedException)
-        {
-            return false;
+            logger?.Error(ex, "Unexpected failure opening an image explorer: {Message}", ex.Message);
+            throw;
         }
     }
 

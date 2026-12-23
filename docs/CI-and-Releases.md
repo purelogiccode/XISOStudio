@@ -155,9 +155,9 @@ absent, the sync step is skipped with a notice.
 5. Tag and push:
 
    ```bash
-   git tag release_3.3.6
+   git tag release_3.4.0
    git push origin master
-   git push origin release_3.3.6
+   git push origin release_3.4.0
    ```
 
 6. The tag triggers the *Release* workflow, which tests, validates, builds all packages, and

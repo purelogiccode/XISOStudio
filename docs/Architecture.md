@@ -125,7 +125,7 @@ and macOS CHDSharp is the only encoder. The output is followed by a header check
 integrity is enabled - a full `Chd.CheckFile` deep verification.
 
 `XisoLibraryScope` applies the selected `$SystemUpdate` filter and `.xbe` media-enable setting
-around XISOSharp calls, so writes and validation see the same configuration. XISOSharp 2.2.1's
+around XISOSharp calls, so writes and validation see the same configuration. XISOSharp 2.3.0's
 `XisoValidator` accepts only the exact deterministic media-enable patch while that setting is on
 and requires byte-identical `.xbe` checksums when it is off; validation passes the option explicitly
 rather than relying on ambient library state. Already-optimized inputs are skipped for XISO output
@@ -259,7 +259,7 @@ to a manual release-page download; unexpected defects are logged at Error.
 ## Testing
 
 The `XISOStudio.Tests` project (xUnit, Moq) covers models, services, and helper utilities with
-**1,835 tests**:
+**1,841 tests**:
 
 ```bash
 dotnet test CSharp_XISOStudio.sln

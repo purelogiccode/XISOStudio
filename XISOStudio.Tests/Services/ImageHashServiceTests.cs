@@ -134,6 +134,24 @@ public sealed class ImageHashServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task StfsHashesWorkWhilePackageIsHeldOpenForWriting()
+    {
+        var isoPath = CreateIso();
+        var packagePath = Path.Combine(_tempRoot, "584109B8");
+        SyntheticStfsPackage.Create(packagePath,
+        [
+            new SyntheticStfsFile("default.xbe", "fake xbe content"u8.ToArray()),
+            new SyntheticStfsFile("media/data.bin", [1, 2, 3, 4, 5])
+        ]);
+        var isoHashes = await _service.ComputeAsync(isoPath);
+        await using var writer = new FileStream(packagePath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+
+        var stfsHashes = await _service.ComputeAsync(packagePath);
+
+        Assert.Equal(isoHashes.TreeSha3256, stfsHashes.TreeSha3256);
+    }
+
+    [Fact]
     public async Task GodDataDirectoryHashesEqualTheIsoHashes()
     {
         var isoPath = CreateIso();

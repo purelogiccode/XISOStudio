@@ -119,6 +119,7 @@ public static class TempFolderCleanupHelper
 
                                 var lastWriteUtc = Directory.GetLastWriteTimeUtc(child);
                                 if (utcNow - lastWriteUtc < MinimumOrphanAge) continue;
+                                if (HasRecentDescendantWrite(child, utcNow - MinimumOrphanAge)) continue;
 
                                 found.Add(child);
                             }
@@ -151,12 +152,52 @@ public static class TempFolderCleanupHelper
                 }
                 catch (Exception ex)
                 {
-                    logger?.Warning(ex, "Error enumerating temp folders on {Root}", root);
+                    logger?.Information(ex, "Error enumerating temp folders on {Root}", root);
                 }
             }
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// Returns true when any file or nested directory under <paramref name="directory"/> was
+    /// written at or after <paramref name="cutoffUtc"/>. Writing file contents does not update
+    /// the parent directory timestamp, so checking only the root would let a long-running
+    /// operation's folder look orphaned and be deleted by another instance.
+    /// </summary>
+    /// <param name="directory">Work folder to inspect.</param>
+    /// <param name="cutoffUtc">Oldest timestamp still considered active.</param>
+    /// <returns><c>true</c> when a recent write exists or the tree cannot be inspected.</returns>
+    private static bool HasRecentDescendantWrite(string directory, DateTime cutoffUtc)
+    {
+        try
+        {
+            foreach (var entry in Directory.EnumerateFileSystemEntries(directory, "*",
+                         SearchOption.AllDirectories))
+            {
+                DateTime lastWriteUtc;
+                try
+                {
+                    lastWriteUtc = Directory.Exists(entry)
+                        ? Directory.GetLastWriteTimeUtc(entry)
+                        : File.GetLastWriteTimeUtc(entry);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return true;
+                }
+
+                if (lastWriteUtc >= cutoffUtc) return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Cannot prove the folder is idle; leave it for a later pass.
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>

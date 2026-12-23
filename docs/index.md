@@ -13,7 +13,7 @@ Welcome to the official documentation for **XISO Studio** — a high-performance
 - **Repository:** <https://github.com/purelogiccode/XISOStudio>
 - **Website:** <https://www.purelogiccode.com>
 - **License:** GNU General Public License v3.0
-- **Current version:** 3.3.6 (December 2026) - see the [Release Notes](Release-Notes.md#336)
+- **Current version:** 3.4.0 (December 2026) - see the [Release Notes](Release-Notes.md#340)
 - **Platform:** Windows x64/ARM64, Linux x64/ARM64, and macOS Apple Silicon, .NET 11.0 Runtime
 
 ---
@@ -93,8 +93,10 @@ Whether you are managing a large collection of game backups, preparing files for
 - **[CCISharp](https://github.com/purelogiccode/CCISharp)** — CCI/CCIM container reader used for CCI validation and integrity testing
 - **[ZArchiveSharp](https://github.com/purelogiccode/ZArchiveSharp)** — ZArchive/zstd compression library used for ZAR output and reading
 - **[StfsSharp](https://github.com/purelogiccode/STFSSharp)** — Xbox 360 STFS/GOD reader used for SVOD fragment mapping, XContent title metadata, STFS package exploration/extraction and SHA-1 hash-tree validation
-- **[CHDSharp](https://github.com/purelogiccode/CHDSharp)** — CHD (Compressed Hunks of Data) reading, verification, and creation for CHD output and Xbox CHD testing/exploration
-- **[SharpCompress](https://github.com/adamhathcock/sharpcompress)** — high-performance archive extraction
+- **[CHDSharp](https://github.com/purelogiccode/CHDSharp)** - CHD (Compressed Hunks of Data) reading, verification, and creation for CHD output and Xbox CHD testing/exploration
+- **[MAME chdman](https://www.mamedev.org/)** - bundled Windows `chdman` executable used as the primary CHD encoder, with CHDSharp as fallback
+- **[SharpCompress](https://github.com/adamhathcock/sharpcompress)** - high-performance archive extraction
+- **[7-Zip](https://7-zip.org/)** - bundled console fallback used when SharpCompress cannot extract an archive
 
 ---
 

@@ -60,6 +60,7 @@ internal static class UpdateApplier
                 !WaitForProcessExit(manifest.ParentProcessId, ParentExitTimeoutMilliseconds))
             {
                 Log.Information("The application did not exit within the update helper timeout; update canceled.");
+                CleanupFailedUpdate(manifest, manifestPath);
                 return 2;
             }
 
@@ -70,14 +71,48 @@ internal static class UpdateApplier
         catch (Exception ex) when (IsExpectedHelperError(ex))
         {
             Log.Information(ex, "Automatic update helper could not apply the update.");
-            if (manifest is not null) TryRelaunchAfterFailure(manifest);
+            if (manifest is not null)
+            {
+                TryRelaunchAfterFailure(manifest);
+                CleanupFailedUpdate(manifest, manifestPath);
+            }
+
             return 1;
         }
         catch (Exception ex)
         {
             Log.Error(ex, "Automatic update helper failed unexpectedly.");
+            if (manifest is not null)
+            {
+                CleanupFailedUpdate(manifest, manifestPath);
+            }
+
             return 1;
         }
+    }
+
+    /// <summary>
+    /// Removes staged update files after a failed/canceled apply, including an AppImage copy
+    /// staged beside the existing AppImage outside the update working directory.
+    /// </summary>
+    /// <param name="manifest">Update manifest that failed.</param>
+    /// <param name="manifestPath">Path of the manifest used to start the helper.</param>
+    private static void CleanupFailedUpdate(UpdateManifest manifest, string manifestPath)
+    {
+        if (manifest.Kind == UpdatePackageKind.LinuxAppImage)
+        {
+            try
+            {
+                if (File.Exists(manifest.PayloadPath)) File.Delete(manifest.PayloadPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Debug(ex, "Could not delete staged AppImage '{Payload}' after failed update.",
+                    manifest.PayloadPath);
+            }
+        }
+
+        TryCleanupUpdateDirectory(manifest.UpdateDirectory, manifestPath);
     }
 
     /// <summary>
@@ -789,9 +824,18 @@ internal static class UpdateApplier
                 return;
             }
 
-            if (File.Exists(manifest.ExecutablePath))
+            var executablePath = manifest.ExecutablePath;
+            if (manifest.Kind == UpdatePackageKind.WindowsMsi && !File.Exists(executablePath))
             {
-                LaunchExecutable(manifest.ExecutablePath, static startInfo => Process.Start(startInfo));
+                // A custom non-writable portable folder updated through MSI was never moved to
+                // Program Files when the installer could not run; relaunch the original copy.
+                var originalExecutable = Path.Combine(manifest.TargetPath, "XISOStudio.exe");
+                if (File.Exists(originalExecutable)) executablePath = originalExecutable;
+            }
+
+            if (File.Exists(executablePath))
+            {
+                LaunchExecutable(executablePath, static startInfo => Process.Start(startInfo));
             }
         }
         catch (Exception ex) when (IsExpectedHelperError(ex))

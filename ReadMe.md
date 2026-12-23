@@ -24,7 +24,7 @@
 [![Powered by ZArchiveSharp](https://img.shields.io/badge/Powered%20by-ZArchiveSharp-8A2BE2.svg)](https://github.com/purelogiccode/ZArchiveSharp)
 [![Powered by SharpCompress](https://img.shields.io/badge/Powered%20by-SharpCompress-8A2BE2.svg)](https://github.com/adamhathcock/sharpcompress)
 [![Formats](https://img.shields.io/badge/formats-ISO%20%7C%20XISO%20%7C%20ZAR%20%7C%20CSO%20%7C%20CCI%20%7C%20CHD%20%7C%20GOD-orange.svg)](#supported-formats)
-[![Tests](https://img.shields.io/badge/tests-1835%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-1841%20passing-brightgreen.svg)](https://github.com/purelogiccode/XISOStudio/actions/workflows/ci.yml)
 [![Code analyzers](https://img.shields.io/badge/analyzers-Meziantou%20%7C%20Roslynator-blueviolet)](docs/Architecture.md)
 [![Made with C#](https://img.shields.io/badge/Made%20with-C%23-239120.svg?logo=csharp&logoColor=white)](https://dotnet.microsoft.com/languages/csharp)
 [![Nullable](https://img.shields.io/badge/nullable-enabled-blue.svg)](https://learn.microsoft.com/dotnet/csharp/nullable-references)
@@ -66,6 +66,14 @@ Whether you're managing a large collection of Xbox game backups or verifying the
 ---
 
 ## What's New
+
+### v3.4.0 - bundled chdman, universal archive fallback and deep-review fixes
+
+- **Faster Windows CHD conversion** - Windows builds bundle MAME `chdman` (`chdman.exe` / `chdman_arm64.exe`) as the primary CHD encoder with the `createdvd` preset; if it fails or produces an invalid CHD, the managed CHDSharp encoder is used automatically. Linux/macOS continue to use CHDSharp only.
+- **Archive fallback for every format** - bundled Windows 7-Zip updated to 26.02; any internal SharpCompress extraction failure now clears partial output and retries the bundled 7-Zip CLI. Unsafe entries remain tracked before fallback, entry copies honor cancellation and the CLI process is drained after cancel.
+- **Integrity and hashing fixes** - ZAR conversion/copy-out reject truncated data, malformed ZAR entries fail integrity tests, ZAR open failures keep host errors distinct, corrupt CHD reads classify as invalid input, locked STFS packages are detected and hashed share-aware, empty-volume tree hashes fall back cleanly, XISO/CHD audits honor cancellation and disc layout reads use shared access.
+- **Explorer, UI and updater hardening** - explorer opens off the UI thread; environmental I/O and dialog failures stay at Information; salvage uses unique names; split/join/repair/salvage expose Cancel; disk-monitor status no longer overwrites progress; log setup failure falls back gracefully; failed updates clean staged files and MSI failures relaunch custom installs; stale update dirs and descendant-written temp folders are handled safely.
+- **Dependencies and tests** - XISOSharp 2.3.0, CHDSharp 1.7.9, Meziantou.Analyzer 3.0.362 and `actions/upload-pages-artifact@v5`; 1,841 tests pass, the solution builds with 0 warnings and InspectCode reports 0 findings.
 
 ### v3.3.6 - configurable XBE media-enable patch and deep-review fixes
 
@@ -411,7 +419,7 @@ Utilizes `Microsoft.Extensions.DependencyInjection` for comprehensive service ma
 Logging runs through a single [Serilog](https://serilog.net/) pipeline with three sinks: the on-screen log viewer (`UiLogSink`), a rolling daily file log (`%LocalAppData%\XISOStudio\logs`), and a bug-report sink (`BugReportSink`) that forwards every **Warning-or-higher** event to the Bug Report API. Reports include complete environment, error, and exception sections; expected user/environmental errors are logged at Information level so they never generate noise.
 
 ### Testing
-A comprehensive [xUnit](https://xunit.net/) test suite (`XISOStudio.Tests`) covers models, services, and image services with 1,835 tests, using [Moq](https://github.com/devlooped/moq) for mocking.
+A comprehensive [xUnit](https://xunit.net/) test suite (`XISOStudio.Tests`) covers models, services, and image services with 1,841 tests, using [Moq](https://github.com/devlooped/moq) for mocking.
 
 ### Technical Documentation
 For a deep dive into the XDVDFS format, binary file structures, and the conversion algorithm, see the [XDVDFS Technical Documentation](docs/XDVDFS-Technical-Documentation.md). The full documentation (including installation, usage, troubleshooting, architecture, and [release notes](docs/Release-Notes.md)) lives in the [docs folder](docs/index.md) and is published both as the repository wiki and as the [GitHub Pages site](https://purelogiccode.github.io/XISOStudio/) — the wiki uses `docs/_Sidebar.md` and the Pages site uses `docs/_layouts/default.html`, so both get the same side menu. Highlights of the latest release are summarized in [What's New](WhatsNew.md).

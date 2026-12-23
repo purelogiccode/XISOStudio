@@ -535,7 +535,8 @@ public class OrchestratorService : IOrchestratorService
             if (IsFatalEnvironmentalError(ex) || PathHelper.IsNetworkError(ex) || PathHelper.IsDiskSpaceError(ex) ||
                 PathHelper.IsFileInUseError(ex) || PathHelper.IsTempDirectoryCreationError(ex) ||
                 FileExtractorService.IsCloudFileProviderError(ex) || ArchiveErrorClassifier.IsArchiveInputError(ex) ||
-                ex is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException)
+                ex is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException
+                    or NotSupportedException or ArgumentException)
             {
                 _logger.Information(ex,
                     "Could not analyze archive {ArchivePath} due to an input or environmental condition; using default temp path",
@@ -660,7 +661,8 @@ public class OrchestratorService : IOrchestratorService
             // errors (locked/corrupt archive, permissions) are expected input conditions;
             // anything else is unexpected and must stay visible as an application error.
             var isEnvironmentalError = PathHelper.IsNetworkError(ex) || IsFatalEnvironmentalError(ex) ||
-                                       ex is UnauthorizedAccessException or IOException or InvalidDataException;
+                                       ex is UnauthorizedAccessException or IOException or InvalidDataException
+                                           or NotSupportedException or ArgumentException;
             var isArchiveError = ArchiveErrorClassifier.IsArchiveInputError(ex) ||
                                  ex.Message.Contains("Data error", StringComparison.OrdinalIgnoreCase) ||
                                  ex.Message.Contains("Invalid archive", StringComparison.OrdinalIgnoreCase) ||
@@ -683,7 +685,10 @@ public class OrchestratorService : IOrchestratorService
         {
             await TempFolderCleanupHelper.TryDeleteDirectoryWithRetryAsync(tempDir, 3, 1000, _logger,
                 CancellationToken.None);
-            tempFolders.Remove(tempDir);
+            if (!Directory.Exists(tempDir))
+            {
+                tempFolders.Remove(tempDir);
+            }
         }
 
         if (internalFail || !extracted)
@@ -975,7 +980,7 @@ public class OrchestratorService : IOrchestratorService
                 _ => "optimized XISO"
             };
 
-            var engineName = outputFormat == OutputFormat.Chd ? "CHDSharp" : "XISOSharp";
+            var engineName = outputFormat == OutputFormat.Chd ? "the CHD encoder" : "XISOSharp";
 
             progress.Report(new BatchOperationProgress
             {
@@ -1702,8 +1707,10 @@ public class OrchestratorService : IOrchestratorService
             foreach (var item in destinations)
             {
                 token.ThrowIfCancellationRequested();
+                var sourceExistedBeforeMove = File.Exists(item.Source);
                 await _fileMover.MoveTestedFileAsync(item.Source, item.DestinationFolder, moveReason, token);
-                if (File.Exists(item.Source))
+                if (File.Exists(item.Source) ||
+                    (!sourceExistedBeforeMove && !File.Exists(item.Destination)))
                 {
                     throw new IOException(
                         $"Could not move '{Path.GetFileName(item.Source)}' to '{item.DestinationFolder}'.");

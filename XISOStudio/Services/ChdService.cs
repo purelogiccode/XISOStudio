@@ -140,6 +140,12 @@ public class ChdService : IChdService
                 ex.Message);
             return FileProcessingStatus.Failed;
         }
+        catch (Exception ex) when (ImageErrorClassifier.IsEnvironmentalIoError(ex) || PathHelper.IsFileInUseError(ex))
+        {
+            _logger.Information(ex, "Could not prepare the conversion of '{FileName}' due to a file-system condition: {Reason}",
+                fileName, ex.Message);
+            return FileProcessingStatus.Failed;
+        }
         catch (Exception ex)
         {
             _logger.Error(ex, "Failed to prepare the conversion of '{FileName}'", fileName);
@@ -169,7 +175,7 @@ public class ChdService : IChdService
         try
         {
             var sourceForChd = inputFile;
-            var isStfsPackage = StfsSharp.StfsPackage.IsStfsPackage(inputFile);
+            var isStfsPackage = StfsSupport.IsStfsPackageShareAware(inputFile);
 
             // CHD holds the optimized game partition, so non-optimized (Redump) inputs and
             // STFS packages are first rewritten through the existing XISO pipeline into a
@@ -289,6 +295,13 @@ public class ChdService : IChdService
                 "Failed to convert '{FileName}' to CHD. The file may not be a valid Xbox/Xbox 360 ISO image " +
                 "or may be corrupt.", fileName);
             return FileProcessingStatus.InvalidInput;
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsEnvironmentalIoError(ex) || PathHelper.IsFileInUseError(ex))
+        {
+            DeletePartialOutput(outputPath);
+            _logger.Information(ex, "Could not convert '{FileName}' to CHD due to a file-system condition: {Reason}",
+                fileName, ex.Message);
+            return FileProcessingStatus.Failed;
         }
         catch (Exception ex)
         {
@@ -434,19 +447,19 @@ public class ChdService : IChdService
             startInfo.ArgumentList.Add(DvdCodecList);
             startInfo.ArgumentList.Add("--force");
 
-            using var process = new Process { StartInfo = startInfo };
+            using var process = new Process();
+            process.StartInfo = startInfo;
             if (!process.Start())
             {
                 _logger.Information("Could not start chdman for '{FileName}'.", fileName);
                 return false;
             }
 
+            var progressReporter = new EncodeProgressReporter(progress, _logger);
             var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-            var lastPercent = -1;
-            var stderrTask = ReadChdManErrorsAsync(process.StandardError, token,
-                percent => ReportEncodeProgress(progress, ref lastPercent, percent));
+            var stderrTask = ReadChdManErrorsAsync(process.StandardError, token, progressReporter.Report);
 
-            using (token.Register(static state =>
+            await using (token.Register(static state =>
                    {
                        var running = (Process?)state;
                        if (running is { HasExited: false })
@@ -508,7 +521,7 @@ public class ChdService : IChdService
 
             if (process.ExitCode == 0 && File.Exists(outputPath) && new FileInfo(outputPath).Length > 0)
             {
-                ReportEncodeProgress(progress, ref lastPercent, 100);
+                progressReporter.Report(100);
                 _logger.Debug("chdman output for '{FileName}': {Output}", fileName, stdout);
                 return true;
             }
@@ -588,17 +601,32 @@ public class ChdService : IChdService
     /// <summary>
     /// Logs and reports encoding progress, throttling updates to roughly 5% steps.
     /// </summary>
-    /// <param name="progress">Receives the converted progress updates.</param>
-    /// <param name="lastPercent">Last reported percentage, updated by this method.</param>
-    /// <param name="percent">Current percentage from 0 to 100.</param>
-    private void ReportEncodeProgress(IProgress<BatchOperationProgress> progress, ref int lastPercent, int percent)
+    private sealed class EncodeProgressReporter
     {
-        if (percent <= lastPercent) return;
-        if (percent < lastPercent + 5 && percent < 100) return;
+        private readonly IProgress<BatchOperationProgress> _progress;
+        private readonly ILogger _logger;
+        private int _lastPercent = -1;
 
-        lastPercent = percent;
-        _logger.Information("Compressing to CHD: {Percent}%", percent);
-        progress.Report(new BatchOperationProgress { StatusText = $"Compressing to CHD: {percent}%" });
+        /// <summary>Initializes a new progress reporter.</summary>
+        /// <param name="progress">Receives the converted progress updates.</param>
+        /// <param name="logger">Logger used to record progress steps.</param>
+        public EncodeProgressReporter(IProgress<BatchOperationProgress> progress, ILogger logger)
+        {
+            _progress = progress;
+            _logger = logger;
+        }
+
+        /// <summary>Reports a compression percentage, throttling updates to roughly 5% steps.</summary>
+        /// <param name="percent">Current percentage from 0 to 100.</param>
+        public void Report(int percent)
+        {
+            if (percent <= _lastPercent) return;
+            if (percent < _lastPercent + 5 && percent < 100) return;
+
+            _lastPercent = percent;
+            _logger.Information("Compressing to CHD: {Percent}%", percent);
+            _progress.Report(new BatchOperationProgress { StatusText = $"Compressing to CHD: {percent}%" });
+        }
     }
 
     /// <summary>

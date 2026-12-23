@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -628,6 +629,54 @@ public class FileExtractorService : IFileExtractor
     }
 
     /// <summary>
+    /// Returns true when an archive entry path is unsafe to write under the extraction folder:
+    /// rooted paths, traversal segments, invalid Windows filename characters/ADS colons,
+    /// control characters, trailing dots/spaces or reserved device names.
+    /// </summary>
+    /// <param name="entryPath">Raw archive entry path.</param>
+    /// <returns><c>true</c> when the entry must be skipped.</returns>
+    private static bool IsUnsafeArchiveEntryPath(string entryPath)
+    {
+        var segments = entryPath.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        if (Path.IsPathRooted(entryPath) || segments.Length == 0) return true;
+
+        return segments.Any(static segment =>
+            !string.Equals(segment, ".", StringComparison.Ordinal) &&
+            !PathHelper.IsSafeFileNameComponent(segment));
+    }
+
+    /// <summary>
+    /// Best-effort enumeration of unsafe entry names with SharpCompress before the 7-Zip
+    /// fallback runs, so skipped entries are still reported to the caller and an archive with
+    /// unsafe paths is not deleted as fully converted.
+    /// </summary>
+    /// <param name="archivePath">Archive path being extracted.</param>
+    /// <param name="skippedEntries">Set that receives unsafe entry names.</param>
+    private void RecordUnsafeArchiveEntries(string archivePath, HashSet<string> skippedEntries)
+    {
+        try
+        {
+            using var archive = ArchiveFactory.OpenArchive(archivePath);
+            foreach (var entry in archive.Entries)
+            {
+                var entryPath = entry.Key;
+                if (string.IsNullOrEmpty(entryPath) || !IsUnsafeArchiveEntryPath(entryPath)) continue;
+                if (skippedEntries.Add(entryPath))
+                {
+                    _logger.Information(
+                        "Skipping entry {EntryPath} - unsafe or path traversal archive entry.",
+                        entryPath);
+                }
+            }
+        }
+        catch (Exception ex) when (ShouldTrySevenZipFallback(ex))
+        {
+            _logger.Debug(ex, "Could not enumerate archive entries before the 7-Zip fallback: {Message}",
+                ex.Message);
+        }
+    }
+
+    /// <summary>
     /// Deletes any files a failed built-in extraction left in the (application-owned) temporary
     /// folder before the 7-Zip fallback writes into it, so partially written images cannot be
     /// mistaken for successfully extracted content.
@@ -729,7 +778,41 @@ public class FileExtractorService : IFileExtractor
                              }
                          }, process))
             {
-                await process.WaitForExitAsync(token);
+                try
+                {
+                    await process.WaitForExitAsync(token);
+                }
+                catch (OperationCanceledException)
+                {
+                    try
+                    {
+                        if (!process.HasExited) process.Kill(entireProcessTree: true);
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+                    {
+                        _logger.Debug(ex, "Failed to kill 7-Zip CLI process after cancellation");
+                    }
+
+                    try
+                    {
+                        await process.WaitForExitAsync(CancellationToken.None);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // Process object already released.
+                    }
+
+                    try
+                    {
+                        await Task.WhenAll(stdoutTask, stderrTask);
+                    }
+                    catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
+                    {
+                        _logger.Debug(ex, "Failed to drain 7-Zip CLI output after cancellation");
+                    }
+
+                    throw;
+                }
             }
 
             var errors = await stderrTask;
@@ -846,12 +929,7 @@ public class FileExtractorService : IFileExtractor
                                 // characters, alternate-data-stream colons, control characters or
                                 // reserved device names); otherwise the extraction could write
                                 // outside the intended file or log an application error.
-                                var segments = entryPath?.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
-                                if (entryPath != null &&
-                                    (Path.IsPathRooted(entryPath) || segments is null || segments.Length == 0 ||
-                                     segments.Any(static segment =>
-                                         !string.Equals(segment, ".", StringComparison.Ordinal) &&
-                                         !PathHelper.IsSafeFileNameComponent(segment))))
+                                if (entryPath != null && IsUnsafeArchiveEntryPath(entryPath))
                                 {
                                     _logger.Information(
                                         "Skipping entry {EntryPath} - unsafe or path traversal archive entry.",
@@ -887,9 +965,25 @@ public class FileExtractorService : IFileExtractor
                                                                   "fullDestPath cannot be null"));
                                     using var fs = new FileStream(fullDestPath, FileMode.Create,
                                         FileAccess.Write);
-                                    entry.WriteTo(fs);
+                                    using var entryStream = entry.OpenEntryStream();
+                                    var buffer = ArrayPool<byte>.Shared.Rent(81920);
+                                    try
+                                    {
+                                        int read;
+                                        while ((read = entryStream.Read(buffer, 0, buffer.Length)) > 0)
+                                        {
+                                            token.ThrowIfCancellationRequested();
+                                            fs.Write(buffer, 0, read);
+                                        }
+                                    }
+                                    finally
+                                    {
+                                        ArrayPool<byte>.Shared.Return(buffer);
+                                    }
                                 }
                             }
+
+                            token.ThrowIfCancellationRequested();
                         }, token);
                     }, $"Extraction of {archiveFileName}", token);
 
@@ -927,6 +1021,10 @@ public class FileExtractorService : IFileExtractor
 
                 if (File.Exists(_sevenZipExePath))
                 {
+                    // Record any unsafe entry names SharpCompress can still enumerate so the
+                    // caller knows the extracted tree is incomplete and keeps the archive when
+                    // "delete originals" is enabled.
+                    RecordUnsafeArchiveEntries(archivePath, skippedEntries);
                     ResetExtractionDirectory(extractionPath);
                     if (await TryExtractWithSevenZipCliAsync(archivePath, extractionPath, token))
                     {

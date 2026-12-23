@@ -14,8 +14,10 @@ internal static class UpdatePackageExtractor
     /// </summary>
     /// <param name="zipPath">Path of the downloaded ZIP archive.</param>
     /// <param name="destinationDirectory">Directory that receives the extracted files.</param>
+    /// <param name="cancellationToken">Token that cancels extraction.</param>
     /// <exception cref="InvalidDataException">An entry name would escape the destination.</exception>
-    public static void ExtractZip(string zipPath, string destinationDirectory)
+    public static void ExtractZip(string zipPath, string destinationDirectory,
+        CancellationToken cancellationToken = default)
     {
         Directory.CreateDirectory(destinationDirectory);
         var root = GetNormalizedRoot(destinationDirectory);
@@ -23,6 +25,7 @@ internal static class UpdatePackageExtractor
         using var archive = ZipFile.OpenRead(zipPath);
         foreach (var entry in archive.Entries)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (string.IsNullOrEmpty(entry.FullName)) continue;
 
             var destinationPath = GetSafeDestinationPath(root, entry.FullName);
@@ -34,7 +37,10 @@ internal static class UpdatePackageExtractor
 
             var parent = Path.GetDirectoryName(destinationPath);
             if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-            entry.ExtractToFile(destinationPath, overwrite: true);
+            using var source = entry.Open();
+            using var destination = new FileStream(destinationPath, FileMode.Create, FileAccess.Write,
+                FileShare.None);
+            CopyWithCancellation(source, destination, cancellationToken);
         }
     }
 
@@ -43,10 +49,12 @@ internal static class UpdatePackageExtractor
     /// </summary>
     /// <param name="archivePath">Path of the downloaded <c>.tar.gz</c> archive.</param>
     /// <param name="destinationDirectory">Directory that receives the extracted files.</param>
+    /// <param name="cancellationToken">Token that cancels extraction.</param>
     /// <exception cref="InvalidDataException">
     /// An entry name would escape the destination or is a link/device entry.
     /// </exception>
-    public static void ExtractTarGz(string archivePath, string destinationDirectory)
+    public static void ExtractTarGz(string archivePath, string destinationDirectory,
+        CancellationToken cancellationToken = default)
     {
         Directory.CreateDirectory(destinationDirectory);
         var root = GetNormalizedRoot(destinationDirectory);
@@ -56,6 +64,7 @@ internal static class UpdatePackageExtractor
         using var reader = new TarReader(gzip);
         while (reader.GetNextEntry() is { } entry)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (string.IsNullOrEmpty(entry.Name)) continue;
 
             var destinationPath = GetSafeDestinationPath(root, entry.Name);
@@ -74,7 +83,7 @@ internal static class UpdatePackageExtractor
                     using (var output = new FileStream(destinationPath, FileMode.Create, FileAccess.Write,
                                FileShare.None))
                     {
-                        entry.DataStream.CopyTo(output);
+                        CopyWithCancellation(entry.DataStream, output, cancellationToken);
                     }
 
                     TryApplyUnixMode(destinationPath, entry);
@@ -88,6 +97,22 @@ internal static class UpdatePackageExtractor
                     throw new InvalidDataException(
                         $"The update archive contains an unsupported entry type '{entry.EntryType}' for '{entry.Name}'.");
             }
+        }
+    }
+
+    /// <summary>Copies a stream while observing cancellation between chunks.</summary>
+    /// <param name="source">Source stream.</param>
+    /// <param name="destination">Destination stream.</param>
+    /// <param name="cancellationToken">Token that cancels the copy.</param>
+    private static void CopyWithCancellation(Stream source, Stream destination,
+        CancellationToken cancellationToken)
+    {
+        var buffer = new byte[81920];
+        int read;
+        while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            destination.Write(buffer, 0, read);
         }
     }
 

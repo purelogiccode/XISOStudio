@@ -151,6 +151,17 @@ public partial class MainWindow
         var generation = Interlocked.Increment(ref _explorerGeneration);
         Interlocked.Increment(ref _directoryLoadGeneration);
 
+        CancellationToken token;
+        try
+        {
+            token = _explorerCts.Token;
+        }
+        catch (ObjectDisposedException ex)
+        {
+            _logger.Debug(ex, "Skipping image open because the window is shutting down");
+            return;
+        }
+
         IImageExplorer? previous;
         lock (_explorerLock)
         {
@@ -174,8 +185,17 @@ public partial class MainWindow
         IImageExplorer? openedExplorer = null;
         try
         {
-            var explorer = ImageExplorerFactory.Open(imagePath, _logger);
+            // Opening images (especially GOD folders and network paths) can do synchronous
+            // disk I/O; keep the UI responsive by opening on the thread pool.
+            var explorer = await Task.Run(() => ImageExplorerFactory.Open(imagePath, _logger), token);
             openedExplorer = explorer;
+            if (!IsExplorerGenerationCurrent(generation))
+            {
+                RetireExplorer(openedExplorer);
+                openedExplorer = null;
+                return;
+            }
+
             lock (_explorerLock)
             {
                 _explorer = explorer;
@@ -184,6 +204,14 @@ public partial class MainWindow
             await LoadDirectoryAsync("/");
             if (!IsExplorerGenerationCurrent(generation)) return;
             await LoadExplorerMetadataAsync(generation);
+        }
+        catch (OperationCanceledException ex)
+        {
+            _logger.Debug(ex, "Opening the image was canceled");
+            if (IsExplorerGenerationCurrent(generation))
+            {
+                ClearFailedExplorer(openedExplorer);
+            }
         }
         catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
         {
@@ -222,6 +250,14 @@ public partial class MainWindow
                 "The selected image is currently in use by another program. " +
                 "Close any application that may have it open (mounting tool, antivirus, download manager, another window) and try again.\n\n" +
                 $"Details: {ex.Message}");
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsEnvironmentalIoError(ex))
+        {
+            if (!IsExplorerGenerationCurrent(generation)) return;
+            ClearFailedExplorer(openedExplorer);
+            _logger.Information(ex, "The selected image could not be read due to an I/O condition: {Message}", ex.Message);
+            var description = HostIoErrorDescriber.TryDescribe(ex, "reading the image", imagePath) ?? ex.Message;
+            await ShowErrorSafeAsync($"The selected image could not be read:\n\n{description}");
         }
         catch (Exception ex)
         {
@@ -381,6 +417,16 @@ public partial class MainWindow
             await ShowErrorSafeAsync($"The image appears to be corrupt or unreadable. Details: {ex.Message}");
             return;
         }
+        catch (Exception ex) when (ImageErrorClassifier.IsEnvironmentalIoError(ex))
+        {
+            if (!IsDirectoryLoadCurrent(generation, directoryRequest)) return;
+            _logger.Information(ex, "The image could not be read due to an I/O condition while loading {InternalPath}",
+                internalPath);
+            var description = HostIoErrorDescriber.TryDescribe(ex, "reading the image",
+                ExplorerFilePathTextBox.Text) ?? ex.Message;
+            await ShowErrorSafeAsync($"The image could not be read:\n\n{description}");
+            return;
+        }
         catch (Exception ex)
         {
             if (!IsDirectoryLoadCurrent(generation, directoryRequest)) return;
@@ -489,6 +535,15 @@ public partial class MainWindow
             metadata = ImageMetadata.Unavailable("", ExplorerFilePathTextBox.Text ?? "", 0,
                 "Metadata could not be read because an image engine component is missing or damaged. " +
                 "Please reinstall XISO Studio from the official release.");
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsEnvironmentalIoError(ex))
+        {
+            if (!IsExplorerGenerationCurrent(generation)) return;
+            _logger.Information(ex, "Failed to read image metadata due to an I/O condition");
+            var description = HostIoErrorDescriber.TryDescribe(ex, "reading image metadata",
+                ExplorerFilePathTextBox.Text) ?? ex.Message;
+            metadata = ImageMetadata.Unavailable("", ExplorerFilePathTextBox.Text ?? "", 0,
+                $"Metadata could not be read: {description}");
         }
         catch (Exception ex)
         {
@@ -683,6 +738,7 @@ public partial class MainWindow
         if (string.IsNullOrEmpty(outputFolder)) return;
 
         var (splitCompletedTcs, splitToken) = BeginExclusiveOperation();
+        SetControlsState(false);
         SplitImageButton.IsEnabled = false;
         try
         {
@@ -714,6 +770,7 @@ public partial class MainWindow
         {
             SplitImageButton.IsEnabled = true;
             EndExclusiveOperation(splitCompletedTcs);
+            SetControlsState(true, resetStatus: false);
         }
     }
 
@@ -777,6 +834,7 @@ public partial class MainWindow
         var tempOutputPath = Path.Combine(directory,
             stem + ".joining-" + Guid.NewGuid().ToString("N")[..8] + ".iso");
         var (joinCompletedTcs, joinToken) = BeginExclusiveOperation();
+        SetControlsState(false);
         JoinImageButton.IsEnabled = false;
         try
         {
@@ -822,6 +880,7 @@ public partial class MainWindow
             }
 
             EndExclusiveOperation(joinCompletedTcs);
+            SetControlsState(true, resetStatus: false);
         }
     }
 
@@ -1026,7 +1085,7 @@ public partial class MainWindow
             if (!await UseExplorerAsync(explorer => image = explorer.GetXbeImage(internalPath, kind), token,
                     generation))
             {
-                if (IsExplorerGenerationCurrent(generation) && _explorer is not null)
+                if (IsExplorerGenerationCurrent(generation))
                 {
                     XbePreviewStatusTextBlock.Text = "Open an image before loading a preview.";
                 }
@@ -1143,6 +1202,10 @@ public partial class MainWindow
                 await OpenFileFromImageAsync(item.Entry, item.Name);
             }
         }
+        catch (OperationCanceledException ex)
+        {
+            _logger.Debug(ex, "Opening an item from the image was canceled");
+        }
         catch (Exception ex) when (ImageErrorClassifier.IsMissingApplicationComponentError(ex))
         {
             await ShowMissingComponentErrorAsync(ex, "opening an item from the image");
@@ -1215,11 +1278,11 @@ public partial class MainWindow
                         // condition: keep it below the automatic bug-report threshold
                         // and take the user to the extracted file instead.
                         _logger.Information(ex,
-                            "Windows could not open {TempPath} with a default application; revealing the file in the file manager instead",
+                            "The operating system could not open {TempPath} with a default application; revealing the file in the file manager instead",
                             tempPath);
                         RevealInFileManager(tempPath);
                         ShowErrorSafe(
-                            "Windows does not have a default application to open this file type.\n\n" +
+                            "No default application is available to open this file type.\n\n" +
                             $"The file was extracted to:\n{tempPath}\n\n" +
                             "Open it from that folder with a suitable application.");
                     }
@@ -1618,29 +1681,7 @@ public partial class MainWindow
     /// <returns><c>true</c> when the name can be used under the temporary folder.</returns>
     private static bool IsSafeTempEntryName(string name)
     {
-        if (string.IsNullOrEmpty(name) || name is "." or ".."
-            || name.Contains('/') || name.Contains('\\') || name.Contains(':')
-            || Path.IsPathRooted(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-        {
-            return false;
-        }
-
-        var trimmed = name.TrimEnd('.', ' ');
-        if (trimmed.Length == 0) return false;
-        var dot = trimmed.IndexOf('.');
-        var stem = dot < 0 ? trimmed : trimmed[..dot];
-        if (stem.Equals("CON", StringComparison.OrdinalIgnoreCase)
-            || stem.Equals("PRN", StringComparison.OrdinalIgnoreCase)
-            || stem.Equals("AUX", StringComparison.OrdinalIgnoreCase)
-            || stem.Equals("NUL", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        return !(stem.Length == 4
-                 && (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase)
-                     || stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase))
-                 && stem[3] is >= '1' and <= '9');
+        return PathHelper.IsSafeFileNameComponent(name);
     }
 
     /// <summary>Builds a unique destination path inside <paramref name="folder"/>.</summary>

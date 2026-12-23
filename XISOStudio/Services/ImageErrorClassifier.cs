@@ -28,9 +28,9 @@ public static class ImageErrorClassifier
     /// <summary>
     /// Errors that indicate the input image itself is unsupported or corrupt rather
     /// than an application defect. XISOSharp's low-level reader reports truncated
-    /// images as a plain IOException with a "Read error" message, and CCISharp reports
-    /// a sector that cannot be read (a damaged index or truncated container) as a plain
-    /// IOException with a "CCI read failed" message.
+    /// images as a plain IOException with a "Read error" message, CCISharp reports
+    /// a sector that cannot be read as a plain IOException with a "CCI read failed"
+    /// message, and CHDSharp reports corrupt hunks as "CHD read failed".
     /// </summary>
     /// <param name="exception">Exception to inspect.</param>
     /// <returns><c>true</c> when the error indicates an invalid input image; otherwise <c>false</c>.</returns>
@@ -44,7 +44,8 @@ public static class ImageErrorClassifier
 
             if (current is IOException ioException &&
                 (ioException.Message.StartsWith("Read error", StringComparison.OrdinalIgnoreCase) ||
-                 ioException.Message.StartsWith("CCI read failed", StringComparison.OrdinalIgnoreCase)))
+                 ioException.Message.StartsWith("CCI read failed", StringComparison.OrdinalIgnoreCase) ||
+                 ioException.Message.StartsWith("CHD read failed", StringComparison.OrdinalIgnoreCase)))
             {
                 return true;
             }

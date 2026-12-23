@@ -2,6 +2,58 @@
 
 <!-- Keep this file focused on the newest release. Full history lives in docs/Release-Notes.md. -->
 
+## Version 3.4.0
+
+**Release date:** December 2026
+
+Version 3.4.0 adds the bundled Windows **chdman** CHD encoder, broadens the
+archive-extraction fallback to every internal SharpCompress failure, refreshes
+the imaging libraries, and applies a deep-review pass across conversion,
+archives, hashing, integrity testing, the explorer, the updater and the UI.
+
+### Highlights
+
+- **Faster CHD encoding on Windows** - `chdman.exe` / `chdman_arm64.exe` are now
+  bundled as the primary Windows CHD encoder using the `createdvd` preset
+  (4096-byte hunks, `lzma,zlib,huff,flac`). If `chdman` is missing, fails or
+  produces an invalid CHD, the managed CHDSharp encoder is used automatically.
+  Linux and macOS continue to use CHDSharp as their only CHD encoder.
+- **Archive fallback for every extraction failure** - the bundled 7-Zip CLI is
+  updated to 26.02 and is now tried whenever internal SharpCompress extraction
+  fails for any archive format, not only `.7z` or unsupported compression
+  methods. Partial output is cleared first, unsafe entries remain tracked so
+  archives are not deleted prematurely, SharpCompress entry copies observe
+  cancellation, and the 7-Zip fallback drains its process before returning on
+  cancel.
+- **Data integrity and hashing** - ZAR-to-ISO conversion and ZAR copy-out now
+  verify exact entry lengths instead of silently accepting truncated data;
+  malformed ZAR directory entries fail integrity tests; ZAR open failures
+  distinguish missing/access/I/O conditions from corrupt archives; corrupt CHD
+  hunks are classified as invalid input; locked STFS packages are detected,
+  rejected as non-ISO input and hashed through a write-shared package reader;
+  empty-volume tree hashes return whole-image hashes cleanly; XISO and CHD
+  structural audits honor cancellation; disc-layout metadata is read through a
+  write-shared stream.
+- **Explorer and UI reliability** - images open off the UI thread with
+  cancellation and generation guards; environmental explorer I/O is logged at
+  Information; salvage outputs never overwrite existing files; split, join,
+  repair and salvage show the Cancel control; failed dialog/shutdown races no
+  longer report as errors; the disk-monitor status no longer overwrites live
+  progress text; preview feedback shows when no image is open; temporary
+  extraction names reject trailing dots/spaces and `CONIN$`/`CONOUT$`; file-open
+  failures use OS-neutral wording.
+- **Updater and startup hardening** - log-sink setup failures fall back to a
+  minimal logger so startup and the update helper still run; failed updates
+  clean staged files and AppImage copies; failed MSI updates relaunch the
+  original executable for custom folders; stale update staging directories are
+  cleaned at startup; update package extraction and helper staging observe
+  cancellation; duplicate startup error reports and environmental Warning logs
+  are fixed.
+- **Dependencies** - XISOSharp 2.3.0, CHDSharp 1.7.9,
+  Meziantou.Analyzer 3.0.362 and `actions/upload-pages-artifact@v5`.
+- **Tests** - 1,841 tests pass, the solution builds with 0 warnings and
+  InspectCode reports 0 findings.
+
 ## Version 3.3.6
 
 **Release date:** December 2026

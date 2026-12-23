@@ -580,6 +580,7 @@ public partial class MainWindow
         if (confirmation != UiMessageBoxResult.Yes) return;
 
         var (operationCompletedTcs, operationToken) = BeginExclusiveOperation();
+        SetControlsState(false);
         RepairSelectedButton.IsEnabled = false;
         var repaired = 0;
         try
@@ -613,6 +614,7 @@ public partial class MainWindow
         {
             RepairSelectedButton.IsEnabled = true;
             EndExclusiveOperation(operationCompletedTcs);
+            SetControlsState(true, resetStatus: false);
         }
 
         UpdateStatus($"Repair finished for {repaired} image(s).");
@@ -651,6 +653,7 @@ public partial class MainWindow
         if (string.IsNullOrEmpty(outputFolder)) return;
 
         var (salvageCompletedTcs, salvageToken) = BeginExclusiveOperation();
+        SetControlsState(false);
         SalvageSelectedButton.IsEnabled = false;
         var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var salvaged = 0;
@@ -665,10 +668,12 @@ public partial class MainWindow
                     if (string.IsNullOrWhiteSpace(stem)) stem = Path.GetFileNameWithoutExtension(imagePath);
 
                     var outputPath = Path.Combine(outputFolder, stem + ".salvaged.iso");
-                    for (var counter = 2; !usedNames.Add(outputPath); counter++)
+                    for (var counter = 2; usedNames.Contains(outputPath) || File.Exists(outputPath); counter++)
                     {
                         outputPath = Path.Combine(outputFolder, $"{stem} ({counter}).salvaged.iso");
                     }
+
+                    usedNames.Add(outputPath);
 
                     var result = await _xisoRecoveryService.SalvageAsync(imagePath, outputPath, salvageToken);
                     _logger.Information(
@@ -696,6 +701,7 @@ public partial class MainWindow
         {
             SalvageSelectedButton.IsEnabled = true;
             EndExclusiveOperation(salvageCompletedTcs);
+            SetControlsState(true, resetStatus: false);
         }
 
         UpdateStatus($"Salvage finished for {salvaged} image(s).");

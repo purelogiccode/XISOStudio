@@ -18,15 +18,38 @@ internal static class Program
         // also gets its own log file so it does not contend with the still-running parent.
         if (UpdateApplier.TryGetManifestPath(args, out var manifestPath))
         {
-            App.ConfigureHelperLogging();
+            try
+            {
+                App.ConfigureHelperLogging();
+            }
+            catch
+            {
+                // Logging setup must never prevent the detached update helper from running.
+            }
+
             Environment.ExitCode = UpdateApplier.Run(manifestPath);
-            Log.CloseAndFlush();
+            try
+            {
+                Log.CloseAndFlush();
+            }
+            catch
+            {
+                // Flushing logs is best-effort during helper exit.
+            }
+
             return;
         }
 
         // Configure logging before Avalonia initializes its platform subsystems so
         // framework diagnostics emitted during startup are captured as well.
-        App.ConfigureLogging();
+        try
+        {
+            App.ConfigureLogging();
+        }
+        catch
+        {
+            // Startup continues with the fallback logger configured by App.ConfigureLogging.
+        }
 
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }

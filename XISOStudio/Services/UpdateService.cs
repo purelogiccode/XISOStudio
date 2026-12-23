@@ -194,15 +194,28 @@ public sealed class UpdateService : IUpdateService
             progress?.Report(new UpdateProgress($"Preparing XISO Studio {plan.Version}...",
                 plan.PackageAsset.Size, plan.PackageAsset.Size > 0 ? plan.PackageAsset.Size : null));
 
-            var payloadPath = plan.Kind switch
+            cancellationToken.ThrowIfCancellationRequested();
+            string payloadPath;
+            if (plan.Kind == UpdatePackageKind.LinuxAppImage)
             {
-                UpdatePackageKind.WindowsPortableZip => StageWindowsZip(packagePath, workDirectory),
-                UpdatePackageKind.WindowsMsi => packagePath,
-                UpdatePackageKind.LinuxAppImage => appImageNewPath = StageAppImage(packagePath, plan.TargetPath),
-                UpdatePackageKind.LinuxTarGz => StageLinuxTarGz(packagePath, workDirectory),
-                UpdatePackageKind.MacOsDmg => packagePath,
-                _ => throw new UpdateException("The update package type is not supported.")
-            };
+                appImageNewPath = GetAppImageStagingPath(plan.TargetPath);
+                StageAppImage(packagePath, appImageNewPath);
+                payloadPath = appImageNewPath;
+            }
+            else
+            {
+                payloadPath = plan.Kind switch
+                {
+                    UpdatePackageKind.WindowsPortableZip => StageWindowsZip(packagePath, workDirectory,
+                        cancellationToken),
+                    UpdatePackageKind.WindowsMsi => packagePath,
+                    UpdatePackageKind.LinuxTarGz => StageLinuxTarGz(packagePath, workDirectory, cancellationToken),
+                    UpdatePackageKind.MacOsDmg => packagePath,
+                    _ => throw new UpdateException("The update package type is not supported.")
+                };
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
 
             var manifest = new UpdateManifest
             {
@@ -224,6 +237,7 @@ public sealed class UpdateService : IUpdateService
             var helperPath = Path.Combine(workDirectory,
                 OperatingSystem.IsWindows() ? "XISOStudio.Updater.exe" : "XISOStudio.Updater");
             File.Copy(_environment.ProcessPath, helperPath, overwrite: false);
+            cancellationToken.ThrowIfCancellationRequested();
             if (!OperatingSystem.IsWindows()) MakeExecutable(helperPath);
 
             progress?.Report(new UpdateProgress($"Update {plan.Version} is ready to install.",
@@ -758,11 +772,13 @@ public sealed class UpdateService : IUpdateService
     /// <summary>Extracts a Windows portable ZIP and validates its executable.</summary>
     /// <param name="packagePath">Downloaded ZIP path.</param>
     /// <param name="workDirectory">Update working directory.</param>
+    /// <param name="cancellationToken">Token that cancels extraction.</param>
     /// <returns>The extracted payload folder.</returns>
-    private static string StageWindowsZip(string packagePath, string workDirectory)
+    private static string StageWindowsZip(string packagePath, string workDirectory,
+        CancellationToken cancellationToken)
     {
         var payloadDirectory = Path.Combine(workDirectory, "payload");
-        UpdatePackageExtractor.ExtractZip(packagePath, payloadDirectory);
+        UpdatePackageExtractor.ExtractZip(packagePath, payloadDirectory, cancellationToken);
         if (!File.Exists(Path.Combine(payloadDirectory, "XISOStudio.exe")))
         {
             throw new UpdateException("The downloaded update package does not contain XISOStudio.exe.");
@@ -774,11 +790,13 @@ public sealed class UpdateService : IUpdateService
     /// <summary>Extracts a Linux portable tar.gz and validates its executable.</summary>
     /// <param name="packagePath">Downloaded tar.gz path.</param>
     /// <param name="workDirectory">Update working directory.</param>
+    /// <param name="cancellationToken">Token that cancels extraction.</param>
     /// <returns>The folder whose contents replace the application folder.</returns>
-    private static string StageLinuxTarGz(string packagePath, string workDirectory)
+    private static string StageLinuxTarGz(string packagePath, string workDirectory,
+        CancellationToken cancellationToken)
     {
         var payloadDirectory = Path.Combine(workDirectory, "payload");
-        UpdatePackageExtractor.ExtractTarGz(packagePath, payloadDirectory);
+        UpdatePackageExtractor.ExtractTarGz(packagePath, payloadDirectory, cancellationToken);
 
         var topLevelDirectories = Directory.GetDirectories(payloadDirectory);
         var topLevelFiles = Directory.GetFiles(payloadDirectory);
@@ -796,11 +814,10 @@ public sealed class UpdateService : IUpdateService
         throw new UpdateException("The downloaded update package does not contain the XISOStudio executable.");
     }
 
-    /// <summary>Copies a new AppImage beside the existing one and marks it executable.</summary>
-    /// <param name="packagePath">Downloaded AppImage path.</param>
+    /// <summary>Builds the staged replacement path beside the existing AppImage.</summary>
     /// <param name="targetPath">Existing AppImage path.</param>
-    /// <returns>Path of the staged replacement file in the target directory.</returns>
-    private static string StageAppImage(string packagePath, string targetPath)
+    /// <returns>Hidden temporary path in the AppImage's folder.</returns>
+    private static string GetAppImageStagingPath(string targetPath)
     {
         var directory = Path.GetDirectoryName(targetPath);
         if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
@@ -808,13 +825,18 @@ public sealed class UpdateService : IUpdateService
             throw new UpdateException("The AppImage folder no longer exists.");
         }
 
-        var newPath = Path.Combine(directory,
-            $".{Path.GetFileName(targetPath)}.new-{Guid.NewGuid():N}");
+        return Path.Combine(directory, $".{Path.GetFileName(targetPath)}.new-{Guid.NewGuid():N}");
+    }
+
+    /// <summary>Copies a new AppImage beside the existing one and marks it executable.</summary>
+    /// <param name="packagePath">Downloaded AppImage path.</param>
+    /// <param name="newPath">Staged replacement path returned by <see cref="GetAppImageStagingPath"/>.</param>
+    private static void StageAppImage(string packagePath, string newPath)
+    {
         try
         {
             File.Copy(packagePath, newPath, overwrite: false);
             MakeExecutable(newPath);
-            return newPath;
         }
         catch
         {
@@ -824,7 +846,7 @@ public sealed class UpdateService : IUpdateService
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Best-effort cleanup; the outer handler reports the original failure.
+                // Best-effort cleanup; the outer handler also cleans the tracked staging path.
             }
 
             throw;
@@ -873,30 +895,45 @@ public sealed class UpdateService : IUpdateService
 
     /// <summary>Removes stale update working directories left by earlier runs.</summary>
     /// <param name="cancellationToken">Cancellation token.</param>
-    private async Task CleanupOldUpdateDirectoriesAsync(CancellationToken cancellationToken)
+    private Task CleanupOldUpdateDirectoriesAsync(CancellationToken cancellationToken) =>
+        CleanupOldUpdateDirectoriesCoreAsync(_updatesRoot, _logger, cancellationToken);
+
+    /// <summary>
+    /// Removes stale staged-update working directories left by crashed or completed earlier
+    /// runs (including Windows helper copies that could not delete themselves). Intended to be
+    /// called at startup in the background.
+    /// </summary>
+    /// <param name="logger">Logger used for diagnostics.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    internal static Task CleanupStaleUpdateDirectoriesAsync(ILogger logger,
+        CancellationToken cancellationToken = default) =>
+        CleanupOldUpdateDirectoriesCoreAsync(GetDefaultUpdatesRoot(), logger, cancellationToken);
+
+    private static async Task CleanupOldUpdateDirectoriesCoreAsync(string updatesRoot, ILogger logger,
+        CancellationToken cancellationToken)
     {
         try
         {
-            if (!Directory.Exists(_updatesRoot)) return;
+            if (!Directory.Exists(updatesRoot)) return;
             var cutoff = DateTime.UtcNow.AddDays(-2);
-            foreach (var directory in Directory.EnumerateDirectories(_updatesRoot))
+            foreach (var directory in Directory.EnumerateDirectories(updatesRoot))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
                     if (Directory.GetLastWriteTimeUtc(directory) >= cutoff) continue;
-                    await TempFolderCleanupHelper.TryDeleteDirectoryWithRetryAsync(directory, 2, 250, _logger,
+                    await TempFolderCleanupHelper.TryDeleteDirectoryWithRetryAsync(directory, 2, 250, logger,
                         cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    _logger.Debug(ex, "Could not inspect old update directory '{Directory}'", directory);
+                    logger.Debug(ex, "Could not inspect old update directory '{Directory}'", directory);
                 }
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _logger.Debug(ex, "Could not scan old update directories under '{Root}'", _updatesRoot);
+            logger.Debug(ex, "Could not scan old update directories under '{Root}'", updatesRoot);
         }
     }
 

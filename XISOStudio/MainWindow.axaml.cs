@@ -341,6 +341,11 @@ public partial class MainWindow : Window
             _isForceClosing = true;
             Close();
         }
+        catch (Exception ex) when (IsExpectedDialogException(ex))
+        {
+            _isClosingInProgress = false;
+            _logger.Information(ex, "Window close dialog was canceled or the window was already closing");
+        }
         catch (Exception ex)
         {
             _isClosingInProgress = false;
@@ -401,6 +406,12 @@ public partial class MainWindow : Window
                 TryCleanupResources();
                 Close();
             });
+        }
+        catch (Exception ex) when (IsExpectedDialogException(ex))
+        {
+            // The window did not close: allow a future close attempt.
+            _isClosingInProgress = false;
+            _logger.Information(ex, "Waiting for the current operation to cancel was interrupted");
         }
         catch (Exception ex)
         {

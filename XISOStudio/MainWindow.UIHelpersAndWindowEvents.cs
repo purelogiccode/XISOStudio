@@ -117,7 +117,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             // Cleanup is best-effort; never block the operation because of it.
-            _logger.Warning(ex, "Pre-operation cleanup of temporary folders failed");
+            _logger.Information(ex, "Pre-operation cleanup of temporary folders failed");
         }
     }
 
@@ -311,7 +311,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            _logger.Warning(ex, "Could not validate the input and output folders");
+            _logger.Information(ex, "Could not validate the input and output folders");
             await _messageBoxService.ShowErrorAsync("The selected input or output folder is not valid.");
             return false;
         }
@@ -381,6 +381,10 @@ public partial class MainWindow
     /// <param name="operationCanceled">Whether the user canceled the batch.</param>
     private async Task LogOperationSummaryAsync(string operationType, bool operationStarted, bool operationCanceled)
     {
+        // Validation failed before the batch started: the error dialog was already shown,
+        // so there is no completed summary to log or display.
+        if (!operationStarted) return;
+
         try
         {
             _logger.Information("");
@@ -403,10 +407,6 @@ public partial class MainWindow
 
                 _logger.Information("");
             }
-
-            // Validation failed before the batch started: the error dialog was already shown,
-            // so there is no "completed" summary to display.
-            if (!operationStarted) return;
 
             await Dispatcher.UIThread.InvokeAsync(async () =>
             {
@@ -439,10 +439,26 @@ public partial class MainWindow
                     _uiFailedCount > 0 ? UiMessageBoxImage.Warning : UiMessageBoxImage.Information);
             });
         }
+        catch (Exception ex) when (IsExpectedDialogException(ex))
+        {
+            _logger.Information(ex, "Could not show the batch operation summary");
+        }
         catch (Exception ex)
         {
             _logger.Error(ex, "Error while logging the batch operation summary");
         }
+    }
+
+    /// <summary>
+    /// Returns true for dialog/shutdown failures that are expected conditions rather than
+    /// application defects (the owner window closed while a dialog was pending, and similar).
+    /// </summary>
+    /// <param name="exception">Exception raised while showing or closing a dialog.</param>
+    /// <returns><c>true</c> when the exception should be logged at Information.</returns>
+    private static bool IsExpectedDialogException(Exception exception)
+    {
+        return exception is ObjectDisposedException or OperationCanceledException
+            or InvalidOperationException or NotSupportedException or UnauthorizedAccessException;
     }
 
     /// <summary>Updates the elapsed time and disk read/write speed display.</summary>
@@ -469,9 +485,10 @@ public partial class MainWindow
                 ? $"({_diskMonitorService.CurrentDriveLetter})"
                 : "";
 
-            // Show status message in status bar if disk speed is unavailable
+            // Show the disk-monitor reason in the status bar when idle; never overwrite
+            // live operation progress text while a batch or exclusive action is running.
             var statusMessage = _diskMonitorService.StatusMessage;
-            if (!string.IsNullOrEmpty(statusMessage) && StatusTextBlock != null &&
+            if (!_isOperationRunning && !string.IsNullOrEmpty(statusMessage) && StatusTextBlock != null &&
                 !statusMessage.Equals(StatusTextBlock.Text, StringComparison.Ordinal))
             {
                 StatusTextBlock.Text = statusMessage;
@@ -517,7 +534,8 @@ public partial class MainWindow
 
     /// <summary>Enables or disables the navigation and settings controls for a running operation.</summary>
     /// <param name="enabled"><c>true</c> to restore the idle UI; <c>false</c> while an operation runs.</param>
-    private void SetControlsState(bool enabled)
+    /// <param name="resetStatus">Whether restoring the idle UI should also reset the status text to Ready.</param>
+    private void SetControlsState(bool enabled, bool resetStatus = true)
     {
         // Disable/Enable the navigation buttons in the header
         BtnNavConvert.IsEnabled = enabled;
@@ -533,7 +551,7 @@ public partial class MainWindow
         ProgressBar.IsVisible = !enabled;
         CancelButton.IsVisible = !enabled;
 
-        if (enabled)
+        if (enabled && resetStatus)
         {
             UpdateStatus("Ready.");
         }

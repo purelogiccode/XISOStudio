@@ -63,8 +63,14 @@ internal sealed class WindowsDiskSpeedCounter : IDiskSpeedCounter
             // Only dispose on failure; on success the counters are owned by the result.
             if (!succeeded)
             {
-                writeCounter?.Dispose();
-                readCounter.Dispose();
+                try
+                {
+                    writeCounter?.Dispose();
+                }
+                finally
+                {
+                    readCounter.Dispose();
+                }
             }
         }
     }
@@ -84,7 +90,13 @@ internal sealed class WindowsDiskSpeedCounter : IDiskSpeedCounter
     /// <inheritdoc />
     public void Dispose()
     {
-        _readCounter.Dispose();
-        _writeCounter.Dispose();
+        try
+        {
+            _readCounter.Dispose();
+        }
+        finally
+        {
+            _writeCounter.Dispose();
+        }
     }
 }

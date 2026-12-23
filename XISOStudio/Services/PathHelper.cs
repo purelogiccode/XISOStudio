@@ -318,12 +318,15 @@ public static class PathHelper
             if (current is IOException ioEx)
             {
                 var hResult = ioEx.HResult & 0xFFFF;
-                if (hResult is 0x70 or 0x27) return true; // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL
+                if (OperatingSystem.IsWindows() && hResult is 0x70 or 0x27)
+                {
+                    return true; // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL
+                }
 
                 if (!OperatingSystem.IsWindows() &&
                     (ioEx.HResult == UnixErrorNoSpace || hResult == UnixErrorNoSpace))
                 {
-                    return true;
+                    return true; // ENOSPC
                 }
             }
 
@@ -789,7 +792,10 @@ public static class PathHelper
         if (stem.Equals("CON", StringComparison.OrdinalIgnoreCase)
             || stem.Equals("PRN", StringComparison.OrdinalIgnoreCase)
             || stem.Equals("AUX", StringComparison.OrdinalIgnoreCase)
-            || stem.Equals("NUL", StringComparison.OrdinalIgnoreCase))
+            || stem.Equals("NUL", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("CONIN$", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("CONOUT$", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("CLOCK$", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }

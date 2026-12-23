@@ -82,7 +82,7 @@ This page describes the repository itself: where things live, how releases are m
 
 - The primary branch is **`master`**.
 - **Releases** are tagged on GitHub and published on the [Releases](https://github.com/purelogiccode/XISOStudio/releases) page with Windows ZIP/MSI, Linux tar.gz/AppImage and macOS Apple Silicon DMG packages.
-- **Versioning:** `MAJOR.MINOR.PATCH` (currently 3.3.6, December 2026). Releases are tagged `release_MAJOR.MINOR.PATCH` (for example `release_3.3.6`), and release assets use the `XISOStudio-<MAJOR.MINOR.PATCH>-<rid>.<ext>` naming (ZIP/MSI, tar.gz/AppImage, or DMG). The application's update checker extracts the numeric version from the latest release tag, so keep the `MAJOR.MINOR.PATCH` part intact.
+- **Versioning:** `MAJOR.MINOR.PATCH` (currently 3.4.0, December 2026). Releases are tagged `release_MAJOR.MINOR.PATCH` (for example `release_3.4.0`), and release assets use the `XISOStudio-<MAJOR.MINOR.PATCH>-<rid>.<ext>` naming (ZIP/MSI, tar.gz/AppImage, or DMG). The application's update checker extracts the numeric version from the latest release tag, so keep the `MAJOR.MINOR.PATCH` part intact.
 
 ## Contributing
 
@@ -165,4 +165,6 @@ This project is licensed under the **GNU General Public License v3.0** — see [
 - **[ZArchiveSharp](https://github.com/purelogiccode/ZArchiveSharp)** — ZArchive/zstd library powering ZAR output and reading
 - **[StfsSharp](https://github.com/purelogiccode/STFSSharp)** — Xbox 360 STFS/GOD reader used directly for SVOD fragment mapping and XContent title metadata
 - **[CHDSharp](https://github.com/purelogiccode/CHDSharp)** — CHD reading, verification, and creation powering CHD conversion, testing, and exploration
+- **[MAME chdman](https://www.mamedev.org/)** — bundled Windows `chdman` executable used as the primary CHD encoder (CHDSharp fallback)
+- **[7-Zip](https://7-zip.org/)** — bundled console fallback used when SharpCompress cannot extract an archive
 - **[SharpCompress](https://github.com/adamhathcock/sharpcompress)** — archive extraction

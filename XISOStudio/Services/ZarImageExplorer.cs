@@ -1,5 +1,4 @@
 using System.Globalization;
-using XISOSharp;
 using XISOSharp.Models;
 using XISOStudio.Interfaces;
 using XISOStudio.Models;
@@ -172,9 +171,10 @@ internal sealed class ZarImageExplorer : IImageExplorer
             var directory = Path.GetDirectoryName(destPath);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
 
+            var expectedSize = _reader.GetFileSize(node);
             using var source = _reader.OpenRead(node);
             using var destination = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None);
-            source.CopyTo(destination);
+            CopyExact(source, destination, expectedSize, Path.GetFileName(destPath), CancellationToken.None);
             return;
         }
 
@@ -218,9 +218,9 @@ internal sealed class ZarImageExplorer : IImageExplorer
     {
         try
         {
-            using var libraryScope = XisoLibraryScope.Enter();
-            return XisoZarchive.ExtractZar(_archivePath, destinationDirectory, ExtractNamePolicy.Sanitize,
-                skipExisting, progress, token);
+            Directory.CreateDirectory(destinationDirectory);
+            ExtractAllDirectory(ZArchiveReader.RootNode, destinationDirectory, skipExisting, progress, token, 0);
+            return 0;
         }
         catch (Exception ex)
         {
@@ -237,6 +237,145 @@ internal sealed class ZarImageExplorer : IImageExplorer
             }
 
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Recursively extracts an already-open archive node through the explorer's shared reader,
+    /// preserving extended-name decoding and sanitizing host-unsafe entry names.
+    /// </summary>
+    /// <param name="node">Node handle to extract.</param>
+    /// <param name="destinationDirectory">Destination folder for this node's children.</param>
+    /// <param name="skipExisting">Whether existing files with the same size are left untouched.</param>
+    /// <param name="progress">Optional progress receiver.</param>
+    /// <param name="token">Token that cancels extraction.</param>
+    /// <param name="depth">Current recursion depth.</param>
+    private void ExtractAllDirectory(uint node, string destinationDirectory, bool skipExisting,
+        IProgress<ProgressInfo>? progress, CancellationToken token,
+        // ReSharper disable once ParameterOnlyUsedForPreconditionCheck.Local
+        int depth)
+    {
+        if (depth > MaxCopyDepth)
+        {
+            throw new InvalidDataException(
+                $"ZAR archive directory nesting exceeds the supported depth ({MaxCopyDepth}).");
+        }
+
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var count = _reader.GetDirEntryCount(node);
+        for (uint i = 0; i < count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!_reader.TryGetDirEntry(node, i, out var child, out var entry))
+            {
+                _logger?.Information("Skipping undecodable archive entry in '{DestPath}'", destinationDirectory);
+                continue;
+            }
+
+            var resolvedName = SanitizeExtractionName(entry.Name, usedNames);
+            if (resolvedName is null)
+            {
+                continue;
+            }
+
+            var childPath = Path.Combine(destinationDirectory, resolvedName);
+            if (entry.IsDirectory)
+            {
+                Directory.CreateDirectory(childPath);
+                progress?.Report(new ProgressInfo(ProgressInfoType.DirAdded, Path: childPath));
+                ExtractAllDirectory(child, childPath, skipExisting, progress, token, depth + 1);
+                continue;
+            }
+
+            var displaySize = (long)Math.Min(entry.Size, long.MaxValue);
+            if (skipExisting && File.Exists(childPath) &&
+                (ulong)new FileInfo(childPath).Length == entry.Size)
+            {
+                progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded, Path: childPath, Size: displaySize));
+                continue;
+            }
+
+            using var source = _reader.OpenRead(child);
+            using var destination = new FileStream(childPath, FileMode.Create, FileAccess.Write, FileShare.None,
+                81920, FileOptions.SequentialScan);
+            CopyExact(source, destination, entry.Size, entry.Name, token);
+            progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded, Path: childPath, Size: displaySize));
+        }
+    }
+
+    /// <summary>
+    /// Sanitizes an archive entry name into a host-safe, unique name within the current
+    /// destination directory (the equivalent of XISOSharp's <c>Sanitize</c> name policy).
+    /// </summary>
+    /// <param name="name">Raw archive entry name.</param>
+    /// <param name="usedNames">Names already allocated in the current directory.</param>
+    /// <returns>The safe unique name, or <c>null</c> when the entry should be skipped.</returns>
+    private static string? SanitizeExtractionName(string name, HashSet<string> usedNames)
+    {
+        if (string.IsNullOrEmpty(name)) return null;
+
+        var builder = new System.Text.StringBuilder(name.Length);
+        foreach (var character in name)
+        {
+            builder.Append(char.IsControl(character)
+                           || character is '<' or '>' or ':' or '"' or '/' or '\\' or '|' or '?' or '*'
+                ? '_'
+                : character);
+        }
+
+        var sanitized = builder.ToString().TrimEnd('.', ' ');
+        if (sanitized.Length == 0 || sanitized is "." or "..") return null;
+        if (!PathHelper.IsSafeFileNameComponent(sanitized))
+        {
+            // Reserved Windows device names (CON, NUL, COM1, ...) become safe by adding a
+            // leading underscore; the sanitized tree stays complete and predictable.
+            sanitized = "_" + sanitized;
+        }
+
+        if (usedNames.Add(sanitized)) return sanitized;
+
+        var stem = Path.GetFileNameWithoutExtension(sanitized);
+        var extension = Path.GetExtension(sanitized);
+        for (var counter = 1;; counter++)
+        {
+            var candidate = $"{stem}~{counter}{extension}";
+            if (usedNames.Add(candidate)) return candidate;
+        }
+    }
+
+    /// <summary>
+    /// Copies exactly <paramref name="expectedSize"/> bytes from a ZAR entry stream, throwing
+    /// when the source returns a short read (corrupt/unreadable block) or exceeds the declared
+    /// size.
+    /// </summary>
+    /// <param name="source">Decompressed entry stream.</param>
+    /// <param name="destination">Destination file stream.</param>
+    /// <param name="expectedSize">Declared uncompressed entry size.</param>
+    /// <param name="entryName">Entry name used in corruption diagnostics.</param>
+    /// <param name="token">Token that cancels the copy.</param>
+    private static void CopyExact(Stream source, Stream destination, ulong expectedSize, string entryName,
+        CancellationToken token)
+    {
+        var buffer = new byte[81920];
+        ulong copied = 0;
+        int read;
+        while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            token.ThrowIfCancellationRequested();
+            copied += (ulong)read;
+            if (copied > expectedSize)
+            {
+                throw new InvalidDataException(
+                    $"ZArchive entry '{entryName}' produced more data than its declared size ({expectedSize} bytes).");
+            }
+
+            destination.Write(buffer, 0, read);
+        }
+
+        if (copied != expectedSize)
+        {
+            throw new InvalidDataException(
+                $"ZArchive entry '{entryName}' is truncated: expected {expectedSize} bytes, got {copied}.");
         }
     }
 

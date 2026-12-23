@@ -83,7 +83,7 @@ public class XisoSharpService : IXisoSharpService
         }
 
         outputFileName = Path.GetFileName(outputFileName);
-        bool isStfsPackage = StfsSharp.StfsPackage.IsStfsPackage(inputFile);
+        bool isStfsPackage = StfsSupport.IsStfsPackageShareAware(inputFile);
 
         string outputPath;
         try
@@ -126,6 +126,12 @@ public class XisoSharpService : IXisoSharpService
             // application defect, so it must stay below the bug-report threshold.
             _logger.Information(ex, "Could not prepare the conversion of '{FileName}': {Reason}", fileName,
                 ex.Message);
+            return FileProcessingStatus.Failed;
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsEnvironmentalIoError(ex) || PathHelper.IsFileInUseError(ex))
+        {
+            _logger.Information(ex, "Could not prepare the conversion of '{FileName}' due to a file-system condition: {Reason}",
+                fileName, ex.Message);
             return FileProcessingStatus.Failed;
         }
         catch (Exception ex)
@@ -191,7 +197,7 @@ public class XisoSharpService : IXisoSharpService
         IProgress<BatchOperationProgress> progress, CancellationToken token)
     {
         var fileName = Path.GetFileName(inputFile);
-        bool isStfsPackage = StfsSharp.StfsPackage.IsStfsPackage(inputFile);
+        bool isStfsPackage = StfsSupport.IsStfsPackageShareAware(inputFile);
         string? outIsoPath = null;
 
         using var libraryScope = XisoLibraryScope.Enter(_logger, skipSystemUpdate, applyMediaPatch);
@@ -338,6 +344,13 @@ public class XisoSharpService : IXisoSharpService
                 "Failed to convert '{FileName}'. The file may not be a valid Xbox/Xbox 360 ISO image, " +
                 "may be corrupt, or contains a file too large for XISO.", fileName);
             return FileProcessingStatus.InvalidInput;
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsEnvironmentalIoError(ex) || PathHelper.IsFileInUseError(ex))
+        {
+            DeletePartialOutput(outIsoPath ?? outputPath);
+            _logger.Information(ex, "Could not convert '{FileName}' due to a file-system condition: {Reason}",
+                fileName, ex.Message);
+            return FileProcessingStatus.Failed;
         }
         catch (Exception ex)
         {
@@ -494,7 +507,7 @@ public class XisoSharpService : IXisoSharpService
         IProgress<BatchOperationProgress> progress, CancellationToken token)
     {
         var fileName = Path.GetFileName(inputFile);
-        bool isStfsPackage = StfsSharp.StfsPackage.IsStfsPackage(inputFile);
+        bool isStfsPackage = StfsSupport.IsStfsPackageShareAware(inputFile);
         var formatName = outputFormat switch
         {
             OutputFormat.Zar => "ZAR",
@@ -796,6 +809,14 @@ public class XisoSharpService : IXisoSharpService
                 "The source or output drive reported an I/O error while compressing '{FileName}' to CCI.\n\n" +
                 "This usually means the drive is disconnected, full, or failing. Check the drive connection " +
                 "and health (for example, run chkdsk), then try again.", fileName);
+            return FileProcessingStatus.Failed;
+        }
+        catch (Exception ex) when (ImageErrorClassifier.IsEnvironmentalIoError(ex) || PathHelper.IsFileInUseError(ex))
+        {
+            DeletePartialOutput(outputPath);
+            _logger.Information(ex,
+                "Could not convert '{FileName}' to {Format} due to a file-system condition: {Reason}",
+                fileName, formatName, ex.Message);
             return FileProcessingStatus.Failed;
         }
         catch (Exception ex)

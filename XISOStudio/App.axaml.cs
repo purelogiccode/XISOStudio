@@ -70,25 +70,34 @@ public class App : Application
 
         ConfigureSelfLog();
 
-        Log.Logger = new LoggerConfiguration()
-            .MinimumLevel.Debug()
-            .WriteTo.Ui(formatProvider: CultureInfo.InvariantCulture)
-            .WriteTo.BugReport(() => _bugReportService, LogEventLevel.Warning, CultureInfo.InvariantCulture)
-            .WriteTo.File(
-                logPath,
-                restrictedToMinimumLevel: LogEventLevel.Debug,
-                outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff} [{Level:u3}] {Message:lj}{NewLine}{Exception}",
-                formatProvider: CultureInfo.InvariantCulture,
-                fileSizeLimitBytes: 10 * 1024 * 1024,
-                rollingInterval: RollingInterval.Day,
-                rollOnFileSizeLimit: true,
-                retainedFileCountLimit: 14)
-            .CreateLogger();
+        try
+        {
+            Log.Logger = new LoggerConfiguration()
+                .MinimumLevel.Debug()
+                .WriteTo.Ui(formatProvider: CultureInfo.InvariantCulture)
+                .WriteTo.BugReport(() => _bugReportService, LogEventLevel.Warning, CultureInfo.InvariantCulture)
+                .WriteTo.File(
+                    logPath,
+                    restrictedToMinimumLevel: LogEventLevel.Debug,
+                    outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff} [{Level:u3}] {Message:lj}{NewLine}{Exception}",
+                    formatProvider: CultureInfo.InvariantCulture,
+                    fileSizeLimitBytes: 10 * 1024 * 1024,
+                    rollingInterval: RollingInterval.Day,
+                    rollOnFileSizeLimit: true,
+                    retainedFileCountLimit: 14)
+                .CreateLogger();
 
-        // Route Avalonia's internal diagnostics through the same Serilog pipeline.
-        Avalonia.Logging.Logger.Sink = new AvaloniaSerilogSink(Log.Logger);
+            // Route Avalonia's internal diagnostics through the same Serilog pipeline.
+            Avalonia.Logging.Logger.Sink = new AvaloniaSerilogSink(Log.Logger);
 
-        Log.Information("XISOStudio v{Version} starting", GetApplicationVersion.GetProgramVersion());
+            Log.Information("XISOStudio v{Version} starting", GetApplicationVersion.GetProgramVersion());
+        }
+        catch
+        {
+            // A read-only/unavailable log folder must not prevent the application from
+            // starting; fall back to a minimal in-memory logger.
+            Log.Logger = new LoggerConfiguration().MinimumLevel.Fatal().CreateLogger();
+        }
     }
 
     /// <summary>
@@ -108,18 +117,26 @@ public class App : Application
             "logs",
             "updater-.txt");
 
-        Log.Logger = new LoggerConfiguration()
-            .MinimumLevel.Debug()
-            .WriteTo.File(
-                logPath,
-                restrictedToMinimumLevel: LogEventLevel.Debug,
-                outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff} [{Level:u3}] {Message:lj}{NewLine}{Exception}",
-                formatProvider: CultureInfo.InvariantCulture,
-                fileSizeLimitBytes: 10 * 1024 * 1024,
-                rollingInterval: RollingInterval.Day,
-                rollOnFileSizeLimit: true,
-                retainedFileCountLimit: 14)
-            .CreateLogger();
+        try
+        {
+            Log.Logger = new LoggerConfiguration()
+                .MinimumLevel.Debug()
+                .WriteTo.File(
+                    logPath,
+                    restrictedToMinimumLevel: LogEventLevel.Debug,
+                    outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff} [{Level:u3}] {Message:lj}{NewLine}{Exception}",
+                    formatProvider: CultureInfo.InvariantCulture,
+                    fileSizeLimitBytes: 10 * 1024 * 1024,
+                    rollingInterval: RollingInterval.Day,
+                    rollOnFileSizeLimit: true,
+                    retainedFileCountLimit: 14)
+                .CreateLogger();
+        }
+        catch
+        {
+            // The update helper must still run when the log folder is unavailable.
+            Log.Logger = new LoggerConfiguration().MinimumLevel.Fatal().CreateLogger();
+        }
     }
 
     /// <summary>
@@ -220,7 +237,16 @@ public class App : Application
                     }
                     catch (Exception cleanupEx)
                     {
-                        Log.Warning(cleanupEx, "Startup temporary folder cleanup failed");
+                        Log.Information(cleanupEx, "Startup temporary folder cleanup failed");
+                    }
+
+                    try
+                    {
+                        await UpdateService.CleanupStaleUpdateDirectoriesAsync(Log.Logger);
+                    }
+                    catch (Exception cleanupEx)
+                    {
+                        Log.Information(cleanupEx, "Startup update-directory cleanup failed");
                     }
                 });
             }
@@ -239,8 +265,7 @@ public class App : Application
             }
             catch (NullReferenceException nullEx)
             {
-                // Handle UI initialization failures
-                Log.Error(nullEx, "UI initialization error during startup");
+                // Handle UI initialization failures (ReportExceptionAsync logs the error once).
                 await ReportExceptionAsync(nullEx, "Bug OnStartup - UI Initialization Error");
                 desktop.Shutdown(1);
             }
@@ -455,6 +480,10 @@ public class App : Application
                         "A critical error occurred and has been reported. The application may need to close.");
                 }
             }
+            catch (Exception displayEx) when (IsExpectedDialogException(displayEx))
+            {
+                Log.Information(displayEx, "Could not show the unhandled-exception message box");
+            }
             catch (Exception displayEx)
             {
                 Log.Error(displayEx, "Failed to show the unhandled-exception message box");
@@ -475,6 +504,10 @@ public class App : Application
                     "XISO Studio could not load one of its image engine components (XISOSharp, ZArchiveSharp, or CHDSharp). " +
                     "The application files may be incomplete or damaged. Please reinstall XISO Studio from the official release and try again.");
             }
+        }
+        catch (Exception displayEx) when (IsExpectedDialogException(displayEx))
+        {
+            Log.Information(displayEx, "Could not show the missing-component message box");
         }
         catch (Exception displayEx)
         {
@@ -539,12 +572,29 @@ public class App : Application
                     "A critical error occurred and has been reported. The application may need to close.");
             }
         }
+        catch (Exception displayEx) when (IsExpectedDialogException(displayEx))
+        {
+            // Showing the dialog failed because the window is already closing/gone; record
+            // it at Information so environmental shutdown races stay out of bug reports.
+            Log.Information(displayEx, "Could not show the error message for {Source}", source);
+        }
         catch (Exception displayEx)
         {
-            // Showing the dialog failed (for example the window is already gone); record it
-            // so the failure is never completely silent.
+            // Showing the dialog failed unexpectedly; record it so the failure is not silent.
             Log.Error(displayEx, "Failed to show the error message for {Source}", source);
         }
+    }
+
+    /// <summary>
+    /// Returns true for expected dialog failures (owner window closed/disposed while a message
+    /// box was pending). <see cref="MessageBoxService"/> logs and rethrows these types.
+    /// </summary>
+    /// <param name="exception">Exception raised while showing or closing a dialog.</param>
+    /// <returns><c>true</c> when the error is an expected dialog/shutdown condition.</returns>
+    private static bool IsExpectedDialogException(Exception exception)
+    {
+        return exception is ObjectDisposedException or OperationCanceledException
+            or InvalidOperationException or NotSupportedException or UnauthorizedAccessException;
     }
 
     /// <summary>

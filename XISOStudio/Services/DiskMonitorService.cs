@@ -47,6 +47,12 @@ public class DiskMonitorService : IDiskMonitorService, IDisposable
     /// <param name="path">Path whose drive should be monitored; may be <c>null</c>.</param>
     public void StartMonitoring(string? path)
     {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            StopMonitoring();
+            return;
+        }
+
         string? driveLetter;
         bool isNetworkPath;
         try
@@ -59,15 +65,23 @@ public class DiskMonitorService : IDiskMonitorService, IDisposable
             // Monitoring is best-effort: an unreadable path must never break the operation.
             StopMonitoring();
             StatusMessage = "Disk speed monitoring unavailable - unable to inspect the path";
-            _logger.Warning(ex, "Failed to inspect the path for disk monitoring: {Path}", path);
+            _logger.Information(ex, "Failed to inspect the path for disk monitoring: {Path}", path);
             return;
         }
 
         // Never treat a UNC path (which has no drive letter, so both values are null) as
         // "same drive" before the network check below; otherwise its status is never shown.
-        if (!isNetworkPath &&
+        if (!isNetworkPath && CurrentDriveLetter is not null &&
             string.Equals(CurrentDriveLetter, driveLetter, StringComparison.OrdinalIgnoreCase))
         {
+            return;
+        }
+
+        if (!isNetworkPath && driveLetter is null)
+        {
+            // No drive letter means there is no performance-counter instance to monitor;
+            // clear any stale status left by a previous network path.
+            StopMonitoring();
             return;
         }
 
@@ -155,7 +169,7 @@ public class DiskMonitorService : IDiskMonitorService, IDisposable
         catch (Exception ex)
         {
             // Monitoring is best-effort; never let counter disposal break the caller.
-            _logger.Warning(ex, "Error while releasing the disk performance counters");
+            _logger.Information(ex, "Error while releasing the disk performance counters");
         }
     }
 

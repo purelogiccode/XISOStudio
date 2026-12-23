@@ -378,7 +378,7 @@ internal sealed class XisoImageExplorer : IImageExplorer
     {
         try
         {
-            var layout = XisoDiscInfo.Read(_image.Path, quiet: true);
+            var layout = DiscLayoutSupport.Read(_image.Path);
 
             if (!string.IsNullOrEmpty(layout.XgdType))
             {

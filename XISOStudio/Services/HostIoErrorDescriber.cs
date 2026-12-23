@@ -21,6 +21,10 @@ internal static class HostIoErrorDescriber
     public static string? TryDescribe(Exception exception, string operation, string? path = null)
     {
         ArgumentNullException.ThrowIfNull(exception);
+        // Missing application assemblies surface as FileNotFoundException but are an
+        // installation problem rather than a host file-system issue.
+        if (ImageErrorClassifier.IsMissingApplicationComponentError(exception)) return null;
+
         var hostException = FindHostIoFailure(exception);
         if (hostException is null) return null;
 
@@ -54,7 +58,8 @@ internal static class HostIoErrorDescriber
     private static bool IsHostIoFailure(Exception exception)
     {
         return exception.GetType() == typeof(IOException)
-               || exception is UnauthorizedAccessException
+               || exception is DriveNotFoundException
+                   or UnauthorizedAccessException
                    or PathTooLongException
                    or DirectoryNotFoundException
                    or FileNotFoundException

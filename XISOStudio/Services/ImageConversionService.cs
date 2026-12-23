@@ -49,7 +49,7 @@ public sealed class ImageConversionService : IImageConversionService
 
         // A misnamed STFS package must not be mistaken for a plain ISO: it is a
         // file table, not a sector image, and belongs in the Convert view.
-        if (StfsSharp.StfsPackage.IsStfsPackage(inputFile))
+        if (StfsSupport.IsStfsPackageShareAware(inputFile))
         {
             _logger.Information(
                 "'{FileName}' is an XBLA/XBLIG STFS package, not a compressed sector image. " +
@@ -385,14 +385,8 @@ public sealed class ImageConversionService : IImageConversionService
         try
         {
             Directory.CreateDirectory(tempDir);
-            using (var reader = ZArchiveReader.TryOpen(inputFile, ZarImageExplorer.CreateReaderOptions(),
-                       out var failure))
+            using (var reader = ZarSupport.OpenSharedOrThrow(inputFile))
             {
-                if (reader is null)
-                {
-                    throw new InvalidDataException($"Not a valid ZArchive ({failure}): {inputFile}");
-                }
-
                 ExtractZarNode(reader, ZArchiveReader.RootNode, tempDir, token, 0);
             }
 
@@ -469,24 +463,43 @@ public sealed class ImageConversionService : IImageConversionService
             using var source = reader.OpenRead(childNode);
             using var destination = new FileStream(childPath, FileMode.Create, FileAccess.Write, FileShare.None,
                 1 << 20, FileOptions.SequentialScan);
-            CopyStreamToFile(source, destination, token);
+            CopyStreamToFile(source, destination, entry.Size, entry.Name, token);
         }
     }
 
     /// <summary>Copies a decompressed file stream to a destination directory/file stream.</summary>
     /// <param name="source">Source stream.</param>
     /// <param name="destination">Destination stream.</param>
+    /// <param name="expectedSize">Declared uncompressed size of the archive entry.</param>
+    /// <param name="entryName">Entry name used in corruption diagnostics.</param>
     /// <param name="token">Token that cancels the copy.</param>
-    private static void CopyStreamToFile(Stream source, Stream destination, CancellationToken token)
+    private static void CopyStreamToFile(Stream source, Stream destination, ulong expectedSize,
+        string entryName, CancellationToken token)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
         try
         {
+            ulong copied = 0;
             int read;
             while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
             {
                 token.ThrowIfCancellationRequested();
+                copied += (ulong)read;
+                if (copied > expectedSize)
+                {
+                    throw new InvalidDataException(
+                        $"ZArchive entry '{entryName}' produced more data than its declared size ({expectedSize} bytes).");
+                }
+
                 destination.Write(buffer, 0, read);
+            }
+
+            if (copied != expectedSize)
+            {
+                // ZArchiveReader reports corrupt/unreadable blocks as a short read rather than
+                // throwing; refuse to pack silently truncated file data into the output ISO.
+                throw new InvalidDataException(
+                    $"ZArchive entry '{entryName}' is truncated: expected {expectedSize} bytes, got {copied}.");
             }
         }
         finally

@@ -64,7 +64,7 @@ public sealed class ImageHashService : IImageHashService
 
         // Single-file STFS packages (XBLA/XBLIG) are extensionless and are hashed through
         // StfsSharp rather than the XISO image source.
-        if (StfsSharp.StfsPackage.IsStfsPackage(imagePath))
+        if (StfsSupport.IsStfsPackageShareAware(imagePath))
         {
             return ComputeStfs(imagePath, token);
         }
@@ -102,7 +102,8 @@ public sealed class ImageHashService : IImageHashService
             var digest = XisoChecksum.ComputeImageChecksum(device, Path.GetFileName(imagePath), ct: token);
             treeHash = Convert.ToHexStringLower(digest);
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException
+                                       or XisoEmptyException)
         {
             _logger.Information(ex, "Could not compute the file-tree hash of '{ImagePath}': {Reason}",
                 imagePath, ex.Message);
@@ -151,7 +152,8 @@ public sealed class ImageHashService : IImageHashService
                 var digest = XisoChecksum.ComputeImageChecksum(device, Path.GetFileName(imagePath), ct: token);
                 treeHash = Convert.ToHexStringLower(digest);
             }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException)
+            catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException
+                                           or XisoEmptyException)
             {
                 _logger.Information(ex, "Could not compute the file-tree hash of '{ImagePath}': {Reason}",
                     imagePath, ex.Message);
@@ -171,12 +173,7 @@ public sealed class ImageHashService : IImageHashService
     /// <returns>The archive hashes and the tree hash.</returns>
     private ImageHashes ComputeZar(string imagePath, CancellationToken token)
     {
-        using var reader = ZArchiveReader.TryOpen(imagePath, ZarImageExplorer.CreateReaderOptions(),
-            out var failure);
-        if (reader is null)
-        {
-            throw new InvalidDataException($"Not a valid ZAR archive ({failure}): {imagePath}");
-        }
+        using var reader = ZarSupport.OpenSharedOrThrow(imagePath);
 
         var totalBytes = reader.TotalUncompressedSize > long.MaxValue
             ? long.MaxValue
@@ -291,13 +288,54 @@ public sealed class ImageHashService : IImageHashService
     /// <returns>The package hashes and the tree hash.</returns>
     private ImageHashes ComputeStfs(string packagePath, CancellationToken token)
     {
+        using var package = StfsSharp.StfsPackage.Open(packagePath, FileShare.ReadWrite);
         var packageLength = new FileInfo(packagePath).Length;
         var stored = ComputeStoredFileHashes(packagePath, token);
-        var treeHash = XisoChecksum.ComputeStfsChecksumHex(packagePath, token);
+        var treeHash = ComputeStfsTreeHashHex(package, packagePath, token);
 
         return new ImageHashes(packageLength, stored.Crc32, stored.Md5, stored.Sha1, stored.Sha256, null,
             treeHash,
             "Whole-file hashes cover the stored STFS package; the tree hash covers its extracted contents.");
+    }
+
+    /// <summary>
+    /// Computes the xdvdfs-compatible SHA3-256 tree hash from an already-open, share-aware STFS
+    /// package. The algorithm matches <c>XisoChecksum.ComputeStfsChecksum</c>: sorted entry
+    /// paths followed by each file's bytes.
+    /// </summary>
+    /// <param name="package">Open STFS package reader.</param>
+    /// <param name="packagePath">Package path used for the unsupported-platform fallback.</param>
+    /// <param name="token">Token that cancels hashing.</param>
+    /// <returns>Lowercase hexadecimal SHA3-256 tree hash.</returns>
+    private static string ComputeStfsTreeHashHex(StfsSharp.StfsPackage package, string packagePath,
+        CancellationToken token)
+    {
+        if (!SHA3_256.IsSupported)
+        {
+            return XisoChecksum.ComputeStfsChecksumHex(packagePath, token);
+        }
+
+        var entries = package.Entries
+            .Select(static entry => (Path: "/" + entry.Path.TrimStart('/'), Entry: entry))
+            .OrderBy(static item => item.Path, StringComparer.Ordinal)
+            .ToList();
+
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA3_256);
+        foreach (var (path, entry) in entries)
+        {
+            token.ThrowIfCancellationRequested();
+            hash.AppendData(System.Text.Encoding.UTF8.GetBytes(path));
+            if (entry.IsDirectory || entry.Size == 0) continue;
+
+            package.ReadFileChunks(entry, (Hash: hash, Token: token),
+                static (state, buffer, offset, count) =>
+                {
+                    state.Token.ThrowIfCancellationRequested();
+                    state.Hash.AppendData(buffer, offset, count);
+                });
+        }
+
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 
     /// <summary>

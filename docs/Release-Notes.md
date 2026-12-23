@@ -12,6 +12,7 @@
 
 | Version | Date | Summary |
 |:---|:---|:---|
+| [3.4.0](#340) | December 2026 | Bundled Windows `chdman` primary CHD encoder with CHDSharp fallback, universal 7-Zip extraction fallback, XISOSharp 2.3.0/CHDSharp 1.7.9 updates, and deep-review reliability fixes across archives, hashing, integrity, explorer, updater and UI (1,841 tests passing) |
 | [3.3.6](#336) | December 2026 | Configurable extract-xiso-compatible `.xbe` media-enable patch (on by default) across all output formats, exact `$SystemUpdate` filtering, STFS-to-CHD support, shared-read image handling, safer archive extraction, and updater hardening/review fixes (1,835 tests passing) |
 | [3.3.5](#335) | December 2026 | Automatic updates: downloads the matching package, verifies SHA-256 against `SHA256SUMS.txt`, installs in place after exit and restarts on Windows (ZIP/MSI), Linux (AppImage/tar.gz) and macOS (DMG), with progress, cancel and release-page fallback (1,811 tests passing) |
 | [3.3.4](#334) | December 2026 | Reliability and review patch: `.xbe` media-enable patching is disabled so conversions stay byte-identical (issue #5); locked images stay browsable; split/GOD/cloud workflows, recovery actions, explorer state, packaging and bug reporting are hardened (1,764 tests passing) |
@@ -37,6 +38,66 @@
 | [2.6.0](https://github.com/purelogiccode/XISOStudio/releases/tag/release_2.6.0) | June 2026 | 7-Zip CLI fallback, multilingual network errors, disk-space handling |
 
 ---
+
+## 3.4.0
+
+*December 2026*
+
+**Bundled Windows chdman encoder, universal archive fallback, and deep-review
+reliability fixes.** Windows builds now use the bundled MAME `chdman`
+executable as their primary CHD encoder with CHDSharp as fallback, internal
+archive extraction failures retry with the bundled 7-Zip CLI for every format,
+and a full codebase review fixed data-integrity, explorer, updater and UI
+issues.
+
+### Highlights
+
+- **Windows CHD encoding with bundled `chdman`** - `chdman.exe` and
+  `chdman_arm64.exe` are included in the Windows ZIP and MSI packages and run
+  with the `createdvd` preset (4096-byte hunks, `lzma,zlib,huff,flac`) as the
+  primary encoder for speed. If `chdman` is missing, fails or produces an
+  invalid CHD, the managed CHDSharp encoder is used as fallback. Linux and
+  macOS keep using CHDSharp as their sole encoder.
+- **Archive extraction fallback and safety** - bundled Windows 7-Zip updated to
+  26.02. Any internal SharpCompress extraction failure now clears partial
+  output and retries the bundled 7-Zip CLI for every archive format; unsafe
+  entry names found before the fallback remain tracked so archives are not
+  deleted as fully converted. SharpCompress entry copies observe cancellation,
+  the 7-Zip process is drained after cancellation, and archive-analysis
+  `NotSupportedException`/`ArgumentException` conditions stay at Information.
+- **Conversion and hashing integrity** - ZAR-to-ISO conversion and ZAR copy-out
+  reject truncated or oversized entries instead of silently producing partial
+  data; ZAR open failures map missing/access/I/O errors correctly; malformed
+  ZAR directory entries fail integrity checks; corrupt CHD read failures are
+  classified as invalid input; locked STFS packages are detected through a
+  share-aware probe, rejected from plain-ISO decompression and hashed through a
+  write-shared package reader; empty-volume tree hashes return whole-image
+  hashes; XISO and CHD audits honor cancellation; disc-layout metadata uses a
+  write-shared stream; conversion/environmental file-lock failures stay at
+  Information; repair and salvage forward their cancellation token.
+- **Explorer and UI fixes** - image opening runs off the UI thread with
+  generation/cancellation guards; environmental explorer I/O stays at
+  Information; salvage writes unique `.salvaged.iso` names instead of
+  overwriting previous results; split/join/repair/salvage show Cancel and a busy
+  UI; expected dialog/shutdown failures no longer generate errors; the disk
+  monitor no longer overwrites live progress text and clears stale network
+  status; XBE preview feedback works when no image is open; temp extraction
+  names reject trailing dots/spaces and console device names; open-file errors
+  use OS-neutral wording; pre-operation cleanup and folder validation log at
+  Information.
+- **Updater and startup hardening** - logging setup failures fall back to a
+  minimal logger so startup and the update helper still run; failed updates
+  clean staged files and AppImage copies; failed MSI updates relaunch the
+  original executable for custom non-writable folders; stale update staging
+  directories are cleaned at startup; update package extraction and helper
+  copy observe cancellation; duplicate startup NullReference error reporting
+  is removed; temp orphan cleanup checks descendant timestamps.
+- **Dependencies** - XISOSharp 2.3.0, CHDSharp 1.7.9,
+  Meziantou.Analyzer 3.0.362 and `actions/upload-pages-artifact@v5`.
+
+### Tests
+
+- **1,841 tests passing**, InspectCode reports 0 findings, solution builds with 0 warnings.
 
 ## 3.3.6
 

@@ -64,7 +64,7 @@ public class XisoIntegrityService : IXisoIntegrityService
             {
                 // Single-file STFS packages (XBLA/XBLIG) are validated through their SHA-1
                 // hash tree instead of the XDVDFS audit.
-                if (IsStfsPackageShareAware(isoPath))
+                if (StfsSupport.IsStfsPackageShareAware(isoPath))
                 {
                     var stfsOutcome = TestStfsIntegrity(isoPath, progress, token);
                     if (stfsOutcome == IntegrityOutcome.InvalidImage) ReportInvalidIso(progress);
@@ -113,7 +113,7 @@ public class XisoIntegrityService : IXisoIntegrityService
                 // The audit does not require the optimized tag; raw (unconverted) dumps
                 // legitimately lack it, and the tag state is reported via IsOptimized.
                 _logger.Information("Validating XDVDFS directory structure...");
-                var audit = AuditXisoShared(isoPath, requireOptimizedTag: false);
+                var audit = AuditXisoShared(isoPath, requireOptimizedTag: false, token);
 
                 if (audit.Issues.Count > 0)
                 {
@@ -184,9 +184,16 @@ public class XisoIntegrityService : IXisoIntegrityService
     /// </summary>
     /// <param name="isoPath">Path of the image to audit.</param>
     /// <param name="requireOptimizedTag">Whether the optimized tag must be present.</param>
+    /// <param name="token">Token used to cancel the structural walk.</param>
     /// <returns>The structural audit result.</returns>
-    private static AuditResult AuditXisoShared(string isoPath, bool requireOptimizedTag)
+    private static AuditResult AuditXisoShared(string isoPath, bool requireOptimizedTag, CancellationToken token)
     {
+        var options = new XisoAuditOptions
+        {
+            RequireOptimizedTag = requireOptimizedTag,
+            CancellationToken = token
+        };
+
         // Use the path-based audit when no writer currently holds the image (its diagnostics
         // are the most detailed), and fall back to a shared block-device audit when an active
         // writer would make the library's default FileShare.Read open fail.
@@ -203,39 +210,12 @@ public class XisoIntegrityService : IXisoIntegrityService
 
         if (pathAuditAvailable)
         {
-            return XisoReader.AuditXiso(isoPath, requireOptimizedTag);
+            return XisoReader.AuditXiso(isoPath, options);
         }
 
         using var stream = XisoReader.OpenImageStream(isoPath, FileShare.ReadWrite);
         using var device = new StreamBlockDevice(stream, leaveOpen: false);
-        return XisoReader.AuditXiso(device, Path.GetFileName(isoPath), requireOptimizedTag);
-    }
-
-    /// <summary>
-    /// Detects a single-file STFS package with a share-aware fallback so a package held open
-    /// for writing by another process is still validated as STFS instead of being audited as
-    /// an invalid sector image.
-    /// </summary>
-    /// <param name="path">Path of the file to probe.</param>
-    /// <returns><c>true</c> when the file is a readable STFS package; otherwise <c>false</c>.</returns>
-    private static bool IsStfsPackageShareAware(string path)
-    {
-        if (StfsPackage.IsStfsPackage(path)) return true;
-        if (!File.Exists(path)) return false;
-
-        var extension = Path.GetExtension(path).ToLowerInvariant();
-        if (extension is ".cso" or ".cci" or ".zar" or ".chd") return false;
-
-        try
-        {
-            using var package = StfsPackage.Open(path, FileShare.ReadWrite);
-            return true;
-        }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
-                                       or ArgumentException or NotSupportedException)
-        {
-            return false;
-        }
+        return XisoReader.AuditXiso(device, Path.GetFileName(isoPath), options);
     }
 
     /// <summary>
@@ -380,7 +360,7 @@ public class XisoIntegrityService : IXisoIntegrityService
         // accepts CCI inputs through XisoImageSource, so the filesystem sees the same
         // bytes CCISharp decoded above.
         _logger.Information("Validating XDVDFS directory structure...");
-        var audit = AuditXisoShared(cciPath, requireOptimizedTag: false);
+        var audit = AuditXisoShared(cciPath, requireOptimizedTag: false, token);
         if (audit.Issues.Count > 0)
         {
             _logger.Information("Structural validation failed for {FileName}:", fileName);
@@ -613,24 +593,28 @@ public class XisoIntegrityService : IXisoIntegrityService
             }
 
             using var device = new ChdBlockDevice(chdStream);
-        var audit = XisoReader.AuditXiso(device, fileName, requireOptimizedTag: false);
-
-        if (audit.Issues.Count > 0)
-        {
-            _logger.Information("Structural validation failed for {FileName}:", fileName);
-            foreach (var issue in audit.Issues)
+            var audit = XisoReader.AuditXiso(device, fileName, new XisoAuditOptions
             {
-                _logger.Information("  - {Issue:l}", issue);
+                RequireOptimizedTag = false,
+                CancellationToken = token
+            });
+
+            if (audit.Issues.Count > 0)
+            {
+                _logger.Information("Structural validation failed for {FileName}:", fileName);
+                foreach (var issue in audit.Issues)
+                {
+                    _logger.Information("  - {Issue:l}", issue);
+                }
+
+                return IntegrityOutcome.InvalidImage;
             }
 
-            return IntegrityOutcome.InvalidImage;
-        }
-
-        if (!audit.IsOptimized)
-        {
-            _logger.Information(
-                "Image is not optimized (raw ISO); the optimized tag is written during conversion.");
-        }
+            if (!audit.IsOptimized)
+            {
+                _logger.Information(
+                    "Image is not optimized (raw ISO); the optimized tag is written during conversion.");
+            }
 
             _logger.Information("Structure is valid ({FilesChecked} files, {DirsChecked} directories checked).",
                 audit.FilesChecked, audit.DirsChecked);
@@ -743,7 +727,11 @@ public class XisoIntegrityService : IXisoIntegrityService
         {
             token.ThrowIfCancellationRequested();
 
-            if (!reader.TryGetDirEntry(directoryNode, i, out var childNode, out var entry)) continue;
+            if (!reader.TryGetDirEntry(directoryNode, i, out var childNode, out var entry))
+            {
+                throw new InvalidDataException(
+                    $"Invalid ZArchive directory entry {i} in '{directoryPath}'.");
+            }
 
             var path = string.Equals(directoryPath, "/", StringComparison.Ordinal)
                 ? "/" + entry.Name
@@ -771,7 +759,7 @@ public class XisoIntegrityService : IXisoIntegrityService
     {
         try
         {
-            var layout = XisoDiscInfo.Read(isoPath, quiet: true);
+            var layout = DiscLayoutSupport.Read(isoPath);
             _logger.Information(
                 "Disc layout: {DiscFormat}, {XgdType}, {TotalSectors} sectors, game partition at {GameOffset} ({GameLength}).",
                 layout.DiscFormat, layout.XgdType,

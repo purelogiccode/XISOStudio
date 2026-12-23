@@ -33,7 +33,7 @@ public static class SupportedFiles
             return !extension.Equals(".iso", StringComparison.Ordinal) || !IsSplitContinuationPart(path);
         }
 
-        return extension.Length == 0 && File.Exists(path) && StfsSharp.StfsPackage.IsStfsPackage(path);
+        return extension.Length == 0 && File.Exists(path) && StfsSupport.IsStfsPackageShareAware(path);
     }
 
     /// <summary>

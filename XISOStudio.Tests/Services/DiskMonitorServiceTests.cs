@@ -183,6 +183,18 @@ public class DiskMonitorServiceTests
         Assert.Equal(firstDrive, service.CurrentDriveLetter);
     }
 
+    [Fact]
+    public void StartMonitoringNullAfterNetworkPathClearsStatusMessage()
+    {
+        using var service = CreateService();
+
+        service.StartMonitoring(@"\\server\share");
+        service.StartMonitoring(null);
+
+        Assert.Null(service.CurrentDriveLetter);
+        Assert.Null(service.StatusMessage);
+    }
+
     #endregion
 
     #region GetAvailableFreeSpace Tests
