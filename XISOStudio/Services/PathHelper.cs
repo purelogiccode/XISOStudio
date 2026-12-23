@@ -318,7 +318,11 @@ public static class PathHelper
             if (current is IOException ioEx)
             {
                 var hResult = ioEx.HResult & 0xFFFF;
-                if (OperatingSystem.IsWindows() && hResult is 0x70 or 0x27)
+                // Full Win32 HRESULTs are unambiguous on every platform (libraries and tests
+                // surface them portably). Bare low-word codes are checked only on Windows
+                // because on Unix they can be unrelated errno values.
+                if (ioEx.HResult is unchecked((int)0x80070070) or unchecked((int)0x80070027) ||
+                    (OperatingSystem.IsWindows() && hResult is 0x70 or 0x27))
                 {
                     return true; // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL
                 }
