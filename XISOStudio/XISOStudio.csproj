@@ -98,7 +98,7 @@
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
         <PackageReference Include="CCISharp" Version="1.1.0" />
-        <PackageReference Include="CHDSharp" Version="1.7.9" />
+        <PackageReference Include="CHDSharp" Version="1.7.10" />
         <PackageReference Include="SharpCompress" Version="0.50.12" />
         <PackageReference Include="StfsSharp" Version="1.0.0" />
         <PackageReference Include="XISOSharp" Version="2.3.0" />
