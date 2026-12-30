@@ -41,7 +41,9 @@ jobs:
           - os: ubuntu-latest
             coverage: true
           - os: ubuntu-24.04-arm
-          - os: macos-latest
+          # Intel runner: GitHub's arm64 macOS runners are often not acquired
+          # within the queue limit; the Intel runner still cross-builds osx-arm64.
+          - os: macos-15-intel
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -270,7 +272,9 @@ jobs:
   package-macos:
     name: Package macOS (arm64)
     needs: [version, build-test, inspectcode, docs]
-    runs-on: macos-latest
+    # Build the osx-arm64 bundle on an Intel runner to avoid GitHub's macOS
+    # arm64 hosted-runner capacity queues.
+    runs-on: macos-15-intel
 
     steps:
       - name: Checkout

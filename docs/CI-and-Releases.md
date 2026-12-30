@@ -23,7 +23,7 @@ GitHub Actions; no local machine is required to cut a release.
 
 | Workflow | File | Trigger | Purpose |
 |:---|:---|:---|:---|
-| **CI** | `.github/workflows/ci.yml` | Push / pull request to `master`, manual | Restore, build in Release, test natively on Windows x64/ARM64, Linux x64/ARM64 and macOS arm64, collect coverage, run InspectCode (gating), validate documentation, and build the Windows ZIP/MSI, Linux tar.gz/AppImage and macOS DMG packages |
+| **CI** | `.github/workflows/ci.yml` | Push / pull request to `master`, manual | Restore, build in Release, test on Windows x64/ARM64, Linux x64/ARM64 and macOS, collect coverage, run InspectCode (gating), validate documentation, and build the Windows ZIP/MSI, Linux tar.gz/AppImage and macOS arm64 DMG packages |
 | **Release** | `.github/workflows/release.yml` | Push of a `release_MAJOR.MINOR.PATCH` tag, manual dispatch | Re-run the five-platform tests, verify the tag matches the project version, build and validate all installer/portable packages, and create or update the GitHub release |
 | **Update Wiki** | `.github/workflows/wiki.yml` | Push to `docs/**`, manual | Copy `docs/*.md` into the GitHub wiki, rewrite `.md` links, and verify the published page |
 | **Deploy Pages** | `.github/workflows/pages.yml` | Push to `docs/**`, manual | Build the Jekyll site with GitHub Pages and deploy it through the Pages environment |
@@ -31,8 +31,10 @@ GitHub Actions; no local machine is required to cut a release.
 ### CI stages
 
 1. **Build & test matrix** - `windows-latest`, `windows-11-arm`, `ubuntu-latest`,
-   `ubuntu-24.04-arm`, and `macos-latest` restore and build the solution in Release, then run the
-   full xUnit suite natively on each platform. The Ubuntu x64 leg also collects `XPlat Code Coverage`
+   `ubuntu-24.04-arm`, and `macos-15-intel` restore and build the solution in Release, then run the
+   full xUnit suite on each platform. The macOS jobs use the Intel runner because GitHub's arm64
+   macOS hosted runners are frequently not acquired within the queue time limit; the Intel runner
+   still cross-publishes the `osx-arm64` package. The Ubuntu x64 leg also collects `XPlat Code Coverage`
    as JSON and uploads it as the `coverage` artifact. JSON is used because Avalonia 12.2's XAML
    compiler emits generated type names containing control characters, which Coverlet's Cobertura XML
    reporter rejects.
@@ -48,8 +50,8 @@ GitHub Actions; no local machine is required to cut a release.
 
 ### Release stages
 
-1. **Test** - runs the suite natively on Windows x64/ARM64, Linux x64/ARM64 and macOS Apple Silicon
-   against the tagged commit.
+1. **Test** - runs the suite on Windows x64/ARM64, Linux x64/ARM64 and macOS (Intel runner) against
+   the tagged commit.
 2. **Version guard** - the tag must match every one of `<Version>`, `<AssemblyVersion>` and
    `<FileVersion>` in `XISOStudio/XISOStudio.csproj` (exactly those three entries are required). A
    mismatch fails the release before anything is published.
@@ -190,6 +192,7 @@ absent, the sync step is skipped with a notice.
 | MSI build fails | WiX is missing or the source file list changed | Install WiX 5.0.2 (`dotnet tool install --global wix --version 5.0.2`) and check `packaging/windows/package.ps1` |
 | AppImage build fails | appimagetool could not run or download | Check the `appimagetool` download and whether `--appimage-extract-and-run` is supported; the script falls back to extracting the tool |
 | InspectCode fails | A new finding was introduced | Fix the finding and re-run `jb inspectcode CSharp_XISOStudio.sln` |
+| A macOS job fails before any step with *"The job was not acquired by Runner of type hosted"* | GitHub's arm64 macOS hosted runners have limited capacity and queue past the acquisition limit | Keep the macOS jobs on `macos-15-intel`; the package still targets `osx-arm64` |
 
 ---
 
